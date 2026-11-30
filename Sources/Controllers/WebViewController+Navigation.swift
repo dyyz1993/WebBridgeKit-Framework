@@ -25,6 +25,7 @@ extension WebViewController {
     /// 页面内容开始提交 - 检查缓存状态
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         bridge.updateManagedHTMLAppDocumentURL(webView.url)
+        republishSafeAreaAfterNavigationCommit()
         #if DEBUG
         guard let url = webView.url else { return }
 

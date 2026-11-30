@@ -513,7 +513,7 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
         immersiveExitControl.onMore = { [weak self] in self?.showImmersiveFunctionMenu() }
     }
 
-    var lastPublishedSafeAreaBottom: CGFloat = -1
+    var safeAreaInsetPublisher = DrelSafeAreaInsetPublisher()
 
     private func updateImmersiveChrome() {
         let immersive = browserConfig?.displayMode == .immersive || browserConfig?.hideNavigationBar == true
