@@ -128,8 +128,81 @@ public enum DrelWebRuntimeContract {
         """
     }
 
+    /// Document-start script that tells the page how it is presented.
+    ///
+    /// In immersive mode the web view runs edge to edge with
+    /// `contentInsetAdjustmentBehavior = .never`, so a page's own bottom bar
+    /// (for example `position:absolute; bottom:0`) lands under the Home
+    /// Indicator unless it uses `env(safe-area-inset-bottom)`. Pages that
+    /// declare `viewport-fit=cover` are expected to do that, but many do not.
+    /// The host therefore exposes the inset as a CSS variable and nudges
+    /// fixed/absolute bottom bars that have no safe-area padding of their own.
+    /// Pages that already handle the inset are left untouched.
     public static func presentationScript(for displayMode: WebBrowserParams.DisplayMode) -> String {
-        "window.__drelPresentation = '\(displayMode.rawValue)';"
+        let presentation = "window.__drelPresentation = '\(displayMode.rawValue)';"
+        guard displayMode == .immersive else { return presentation }
+        return presentation + """
+
+        (function () {
+          function install() {
+            if (!document.documentElement) return;
+            var root = document.documentElement;
+            function expose() {
+              var inset = window.__drelSafeAreaBottom || 0;
+              root.style.setProperty('--drel-safe-area-bottom', inset + 'px');
+            }
+            expose();
+            if (!document.getElementById('drel-safe-area-style')) {
+              var style = document.createElement('style');
+              style.id = 'drel-safe-area-style';
+              style.textContent =
+                ':root{--drel-safe-area-bottom:0px;}' +
+                '@supports (padding: max(0px)) {' +
+                '  [data-drel-bottom-bar] { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--drel-safe-area-bottom)) !important; }' +
+                '}';
+              document.head ? document.head.appendChild(style) : root.appendChild(style);
+            }
+            // Tag elements pinned to the bottom that have no safe-area padding
+            // of their own, so the rule above can lift them off the indicator.
+            function tag() {
+              var all = document.body ? document.body.querySelectorAll('*') : [];
+              var threshold = 24;
+              for (var i = 0; i < all.length; i++) {
+                var el = all[i];
+                if (el.hasAttribute('data-drel-bottom-bar')) continue;
+                var cs = getComputedStyle(el);
+                if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+                if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+                var rect = el.getBoundingClientRect();
+                if (rect.height === 0 || rect.width === 0) continue;
+                var distanceToBottom = window.innerHeight - rect.bottom;
+                if (distanceToBottom > threshold) continue;
+                var padding = cs.paddingBottom;
+                var envUsed = /env\\(safe-area/.test(cs.paddingBottom) || /env\\(safe-area/.test(cs.bottom);
+                if (envUsed || (parseFloat(padding) || 0) > threshold) continue;
+                el.setAttribute('data-drel-bottom-bar', '');
+              }
+            }
+            tag();
+            if (window.MutationObserver && document.body) {
+              new MutationObserver(function () { tag(); }).observe(document.body, { childList: true, subtree: true });
+            }
+            window.addEventListener('resize', expose);
+            // The native side publishes the inset after layout, which can be
+            // after this script runs; wait briefly for it and re-apply.
+            var tries = 0;
+            (function waitForInset() {
+              if (window.__drelSafeAreaBottom || tries++ > 40) return;
+              window.setTimeout(function () { expose(); waitForInset(); }, 100);
+            })();
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', install, { once: true });
+          } else {
+            install();
+          }
+        })();
+        """
     }
 
     /// Must run before WKWebView creation so the very first navigation already

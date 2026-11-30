@@ -41,8 +41,13 @@ extension WebViewController {
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
 
         view.addSubview(webView)
+        // In normal (navigated) mode the web view stops above the Home
+        // Indicator, so a page's own `bottom: 0` bar lands where it is
+        // visible. Immersive mode re-pins it to the superview edge (see
+        // updateImmersiveChrome) and handles the inset in CSS instead.
         webView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+            make.top.leading.trailing.equalToSuperview()
+            make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
         }
 
         StructuredLogger.shared.info("[OK] [BarkWebVC] WebView initialized with Manifest cache support", category: .cache)

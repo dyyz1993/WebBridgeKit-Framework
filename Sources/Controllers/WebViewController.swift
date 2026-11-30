@@ -185,6 +185,23 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         immersiveExitControl.updateLayout(in: view)
+        publishSafeAreaToPage()
+    }
+
+    /// The immersive web view runs edge to edge with no scroll-view inset, so
+    /// pages cannot read the Home Indicator height from the layout. Hand it
+    /// over as a number once it is known; the document-start script exposes it
+    /// as `--drel-safe-area-bottom` for pages that want to pad their own bars.
+    private var lastPublishedSafeAreaBottom: CGFloat = -1
+
+    private func publishSafeAreaToPage() {
+        let bottom = view.safeAreaInsets.bottom
+        guard bottom != lastPublishedSafeAreaBottom, let webView else { return }
+        lastPublishedSafeAreaBottom = bottom
+        webView.evaluateJavaScript(
+            "window.__drelSafeAreaBottom = \(bottom);"
+            + "document.documentElement && document.documentElement.style.setProperty('--drel-safe-area-bottom', '\(bottom)px');"
+        )
     }
 
     // MARK: - Public Methods
@@ -523,9 +540,17 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
         if immersive {
             navigationItem.rightBarButtonItem = nil
             webView?.scrollView.contentInsetAdjustmentBehavior = .never
+            webView?.snp.remakeConstraints { make in
+                make.edges.equalToSuperview()
+            }
         } else {
             navigationItem.rightBarButtonItem = moreButton
             refreshFavoriteButtonState()
+            webView?.scrollView.contentInsetAdjustmentBehavior = .automatic
+            webView?.snp.remakeConstraints { make in
+                make.top.leading.trailing.equalToSuperview()
+                make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
+            }
         }
     }
 
