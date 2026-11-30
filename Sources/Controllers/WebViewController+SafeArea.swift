@@ -1,5 +1,32 @@
 import UIKit
 
+/// Hands the host's bottom safe-area inset to the page as
+/// `--drel-safe-area-bottom`, once per document.
+///
+/// Every committed navigation starts a fresh JavaScript context, so a value
+/// published for the previous document is gone even though the inset itself
+/// has not changed. `invalidateDocument()` forces the next publish.
+struct DrelSafeAreaInsetPublisher {
+    private var lastPublished: CGFloat?
+
+    /// The script to evaluate, or nil when the current document already
+    /// carries this inset.
+    mutating func script(forBottomInset inset: CGFloat) -> String? {
+        guard inset != lastPublished else { return nil }
+        lastPublished = inset
+        return Self.javaScript(bottomInset: inset)
+    }
+
+    mutating func invalidateDocument() {
+        lastPublished = nil
+    }
+
+    static func javaScript(bottomInset inset: CGFloat) -> String {
+        "window.__drelSafeAreaBottom = \(inset);"
+        + "document.documentElement && document.documentElement.style.setProperty('--drel-safe-area-bottom', '\(inset)px');"
+    }
+}
+
 extension WebViewController {
     /// Normal (navigated) mode: the web view stops above the Home Indicator so a
     /// page's own `bottom: 0` bar lands where it is visible. Immersive mode runs
@@ -20,12 +47,16 @@ extension WebViewController {
     /// over as a number once it is known; the document-start script exposes it
     /// as `--drel-safe-area-bottom` for pages that want to pad their own bars.
     func publishSafeAreaToPage() {
-        let bottom = view.safeAreaInsets.bottom
-        guard bottom != lastPublishedSafeAreaBottom, let webView else { return }
-        lastPublishedSafeAreaBottom = bottom
-        webView.evaluateJavaScript(
-            "window.__drelSafeAreaBottom = \(bottom);"
-            + "document.documentElement && document.documentElement.style.setProperty('--drel-safe-area-bottom', '\(bottom)px');"
-        )
+        guard browserConfig?.displayMode == .immersive, let webView,
+              let script = safeAreaInsetPublisher.script(forBottomInset: view.safeAreaInsets.bottom)
+        else { return }
+        webView.evaluateJavaScript(script)
+    }
+
+    /// A committed navigation is a new document whose JavaScript context has
+    /// not seen the inset yet; publish it again for that document.
+    func republishSafeAreaAfterNavigationCommit() {
+        safeAreaInsetPublisher.invalidateDocument()
+        publishSafeAreaToPage()
     }
 }

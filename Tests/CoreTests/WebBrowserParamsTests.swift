@@ -82,6 +82,34 @@ final class WebBrowserParamsTests: XCTestCase {
         )
     }
 
+    /// The inset has to reach every document: a committed navigation starts a
+    /// fresh JavaScript context, so an unchanged inset must still be published
+    /// again after `invalidateDocument()`, while repeated layout passes within
+    /// one document must not re-evaluate the same script.
+    func testSafeAreaInsetPublisherRepublishesPerDocument() {
+        var publisher = DrelSafeAreaInsetPublisher()
+
+        let first = publisher.script(forBottomInset: 34)
+        XCTAssertEqual(first, DrelSafeAreaInsetPublisher.javaScript(bottomInset: 34))
+        XCTAssertTrue(first?.contains("__drelSafeAreaBottom = 34.0") == true)
+        XCTAssertTrue(first?.contains("'--drel-safe-area-bottom', '34.0px'") == true)
+
+        XCTAssertNil(publisher.script(forBottomInset: 34), "same document, same inset: nothing to do")
+        XCTAssertEqual(
+            publisher.script(forBottomInset: 21),
+            DrelSafeAreaInsetPublisher.javaScript(bottomInset: 21),
+            "a layout change publishes the new inset"
+        )
+
+        publisher.invalidateDocument()
+        XCTAssertEqual(
+            publisher.script(forBottomInset: 21),
+            DrelSafeAreaInsetPublisher.javaScript(bottomInset: 21),
+            "a new document receives the inset again even though it did not change"
+        )
+        XCTAssertNil(publisher.script(forBottomInset: 21))
+    }
+
     @MainActor
     func testDrelRuntimeInstallationIsCompleteBeforeWebViewCreation() {
         let configuration = WKWebViewConfiguration()
