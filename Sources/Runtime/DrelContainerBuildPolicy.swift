@@ -162,21 +162,57 @@ public enum DrelWebRuntimeContract {
                 '}';
               document.head ? document.head.appendChild(style) : root.appendChild(style);
             }
-            // Tag elements pinned to the bottom that have no safe-area padding
-            // of their own, so the rule above can lift them off the indicator.
+            // Tag the element that sits on the Home Indicator with no safe-area
+            // padding of its own, so the rule above can lift it off:
+            //  - anything pinned there with `bottom: 0` (fixed/absolute), or
+            //  - on a page that does not scroll, the last element in normal
+            //    flow that touches the bottom edge (a flex/grid footer). A
+            //    scrollable page is left alone: its last rows are reachable by
+            //    scrolling, and a sticky/fixed bar there is already covered.
             function tag() {
               var all = document.body ? document.body.querySelectorAll('*') : [];
               var threshold = 24;
+              var viewportHeight = window.innerHeight;
+              var pageScrolls = Math.max(
+                document.documentElement.scrollHeight,
+                document.body ? document.body.scrollHeight : 0
+              ) > viewportHeight + 1;
+              var touchesBottom = [];
+              for (var j = 0; j < all.length; j++) {
+                var candidate = all[j];
+                var candidateRect = candidate.getBoundingClientRect();
+                if (candidateRect.height === 0 || candidateRect.width === 0) continue;
+                if (viewportHeight - candidateRect.bottom > threshold) continue;
+                touchesBottom.push(candidate);
+              }
+              var flowFooters = [];
+              if (!pageScrolls) {
+                // Pick the shallowest in-flow element that touches the bottom
+                // and is not a full-height wrapper: padding the wrapper would
+                // overflow (its height is fixed), padding a leaf would grow it
+                // below its own text, while padding the footer lifts its
+                // content and keeps its background under the indicator.
+                var best = null;
+                var bestDepth = Infinity;
+                for (var k = 0; k < touchesBottom.length; k++) {
+                  var flow = touchesBottom[k];
+                  if (flow === document.body || flow === document.documentElement) continue;
+                  var flowPosition = getComputedStyle(flow).position;
+                  if (flowPosition === 'fixed' || flowPosition === 'absolute') continue;
+                  if (flow.getBoundingClientRect().height >= viewportHeight - threshold) continue;
+                  var depth = 0;
+                  for (var node = flow; node; node = node.parentElement) depth++;
+                  if (depth < bestDepth) { best = flow; bestDepth = depth; }
+                }
+                if (best) flowFooters.push(best);
+              }
               for (var i = 0; i < all.length; i++) {
                 var el = all[i];
                 if (el.hasAttribute('data-drel-bottom-bar')) continue;
                 var cs = getComputedStyle(el);
-                if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
                 if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-                var rect = el.getBoundingClientRect();
-                if (rect.height === 0 || rect.width === 0) continue;
-                var distanceToBottom = window.innerHeight - rect.bottom;
-                if (distanceToBottom > threshold) continue;
+                var pinned = cs.position === 'fixed' || cs.position === 'absolute';
+                if (!pinned && flowFooters.indexOf(el) === -1) continue;
                 var padding = cs.paddingBottom;
                 var envUsed = /env\\(safe-area/.test(cs.paddingBottom) || /env\\(safe-area/.test(cs.bottom);
                 if (envUsed || (parseFloat(padding) || 0) > threshold) continue;

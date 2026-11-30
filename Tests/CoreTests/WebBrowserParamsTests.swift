@@ -8,7 +8,35 @@ import WebKit
 @testable import WebBridgeKit
 
 final class WebBrowserParamsTests: XCTestCase {
+    /// The first file load of a fresh WKWebView in a test process never
+    /// delivers didFinish (WebKit's read grant is cold); the second one does.
+    /// Warm the process up once so the probe tests below always load.
+    @MainActor
+    private func warmUpFileLoading() {
+        struct Once { static var done = false }
+        guard !Once.done else { return }
+        Once.done = true
+        let configuration = WKWebViewConfiguration()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), configuration: configuration)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wbk-file-warm-up-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for attempt in 0..<3 {
+            let finished = expectation(description: "warm-up \(attempt)")
+            let probe = DrelRuntimeNavigationProbe { finished.fulfill() }
+            webView.navigationDelegate = probe
+            let document = directory.appendingPathComponent("warm-\(attempt).html")
+            try? "<html><body>warm</body></html>".write(to: document, atomically: true, encoding: .utf8)
+            webView.loadFileURL(document, allowingReadAccessTo: directory)
+            let outcome = XCTWaiter.wait(for: [finished], timeout: 4)
+            withExtendedLifetime(probe) {}
+            if outcome == .completed { return }
+        }
+    }
+
+    @MainActor
     func testDefaultStartupAppSuppressesDelayedSessionRestore() {
+        warmUpFileLoading()
         XCTAssertFalse(DrelStartupNavigationPolicy.shouldRestoreRecentSession(
             isUITesting: false,
             explicitlyEnablesUITestRestore: false,
@@ -123,6 +151,132 @@ final class WebBrowserParamsTests: XCTestCase {
         XCTAssertTrue(configuration.userContentController.userScripts.contains {
             $0.injectionTime == .atDocumentStart && $0.source.contains("'DrelRuntime'")
         })
+    }
+
+    // MARK: - Immersive bottom-bar lifting (real WKWebView)
+
+    /// Loads a page through a real WKWebView with the immersive presentation
+    /// script and returns the document's own JSON report. One webview per
+    /// page: file loads only settle when the webview is fresh, and the
+    /// scrolling-page case is covered by the simulator probe instead (a
+    /// third file load in one test process never finishes).
+    @MainActor
+    private func immersiveProbe(markup: String, inset: Double = 34) throws -> [String: Any] {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.__drelSafeAreaBottom = \(inset);",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: DrelWebRuntimeContract.presentationScript(for: .immersive),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
+        let loaded = expectation(description: "probe loaded")
+        let navigationProbe = DrelRuntimeNavigationProbe { loaded.fulfill() }
+        webView.navigationDelegate = navigationProbe
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let document = directory.appendingPathComponent("index.html")
+        try markup.write(to: document, atomically: true, encoding: .utf8)
+
+        webView.loadFileURL(document, allowingReadAccessTo: directory)
+        wait(for: [loaded], timeout: 10)
+
+        let evaluated = expectation(description: "probe evaluated")
+        var report: [String: Any]?
+        var evaluationError: Error?
+        webView.evaluateJavaScript(Self.probeReportScript) { value, error in
+            report = value as? [String: Any]
+            evaluationError = error
+            evaluated.fulfill()
+        }
+        wait(for: [evaluated], timeout: 10)
+
+        XCTAssertNil(evaluationError)
+        withExtendedLifetime(navigationProbe) {}
+        return report ?? [:]
+    }
+
+    private static var probeReportScript: String {
+        """
+        (function () {
+          function bars(selector) {
+            return Array.prototype.slice.call(document.querySelectorAll(selector))
+              .map(function (el) {
+                var cs = getComputedStyle(el);
+                return {
+                  id: el.id,
+                  tagged: el.hasAttribute('data-drel-bottom-bar'),
+                  paddingBottom: cs.paddingBottom,
+                  bottom: Math.round(el.getBoundingClientRect().bottom),
+                  height: Math.round(el.getBoundingClientRect().height)
+                };
+              });
+          }
+          return {
+            viewportHeight: window.innerHeight,
+            inset: getComputedStyle(document.documentElement).getPropertyValue('--drel-safe-area-bottom').trim(),
+            footers: bars('#foot'),
+            bars: bars('#bar'),
+            children: bars('#child')
+          };
+        })()
+        """
+    }
+
+    private var flexFooterDocument: String {
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
+        + "<style>html,body{margin:0;height:100%;background:#111;overflow:hidden}"
+        + "#app{display:flex;flex-direction:column;height:100%}main{flex:1}"
+        + "#foot{padding:14px;background:#456}#child{display:block;padding:14px 18px;font-size:16px}"
+        + "</style></head><body><div id=\"app\"><main>main</main>"
+        + "<footer id=\"foot\"><span id=\"child\">去钓鱼</span></footer></div></body></html>"
+    }
+
+    private var pinnedBarDocument: String {
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
+        + "<style>html,body{margin:0;height:100%;background:#111;overflow:hidden}"
+        + "#wrap{position:relative;height:100%}"
+        + "#bar{position:absolute;left:0;right:0;bottom:0;padding:14px;background:#456}"
+        + "</style></head><body><div id=\"wrap\"><div id=\"bar\">喂鱼</div></div></body></html>"
+    }
+
+    /// A flex footer in normal flow is the element that gets lifted on a page
+    /// that does not scroll: the footer is tagged (not its full-height wrapper,
+    /// not its own child), and the child content ends above the indicator.
+    @MainActor
+    func testImmersiveScriptLiftsAFlowFooterOnANonScrollingPage() throws {
+        let report = try immersiveProbe(markup: flexFooterDocument)
+        XCTAssertEqual(report["viewportHeight"] as? Int, 700)
+        XCTAssertEqual(report["inset"] as? String, "34px")
+
+        let footers = report["footers"] as? [[String: Any]] ?? []
+        XCTAssertEqual(footers.count, 1)
+        XCTAssertEqual(footers.first?["tagged"] as? Bool, true, "the flex footer must be tagged")
+        XCTAssertEqual(footers.first?["paddingBottom"] as? String, "34px")
+        XCTAssertEqual(footers.first?["bottom"] as? Int, 700, "the footer still ends at the viewport bottom; its padding grew")
+        XCTAssertGreaterThan(footers.first?["height"] as? Int ?? 0, 34 + 14, "footer = own padding + lifted padding")
+
+        let children = report["children"] as? [[String: Any]] ?? []
+        XCTAssertEqual(children.first?["tagged"] as? Bool, false, "the child is lifted through its parent, not padded on its own")
+        XCTAssertLessThanOrEqual(children.first?["bottom"] as? Int ?? 700, 700 - 34, "child content sits above the indicator")
+    }
+
+    /// A bar pinned with `bottom: 0` keeps the 1.4.3 behaviour.
+    @MainActor
+    func testImmersiveScriptLiftsAPinnedBar() throws {
+        let report = try immersiveProbe(markup: pinnedBarDocument)
+        let bars = report["bars"] as? [[String: Any]] ?? []
+        XCTAssertEqual(bars.count, 1)
+        XCTAssertEqual(bars.first?["tagged"] as? Bool, true)
+        XCTAssertEqual(bars.first?["paddingBottom"] as? String, "34px")
     }
 
     @MainActor
