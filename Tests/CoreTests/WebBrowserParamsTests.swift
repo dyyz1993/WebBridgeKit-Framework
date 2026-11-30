@@ -57,16 +57,28 @@ final class WebBrowserParamsTests: XCTestCase {
 
     func testDrelPresentationScriptUsesCanonicalDisplayMode() {
         XCTAssertEqual(
-            DrelWebRuntimeContract.presentationScript(for: .immersive),
-            "window.__drelPresentation = 'immersive';"
-        )
-        XCTAssertEqual(
             DrelWebRuntimeContract.presentationScript(for: .modal),
             "window.__drelPresentation = 'modal';"
         )
         XCTAssertEqual(
             DrelWebRuntimeContract.presentationScript(for: .normal),
             "window.__drelPresentation = 'normal';"
+        )
+    }
+
+    /// Immersive pages run edge to edge with no scroll inset, so the script
+    /// must hand them the Home Indicator height and lift bottom-pinned bars
+    /// that do not pad for it themselves. Normal/modal pages get none of this.
+    func testImmersivePresentationScriptExposesSafeAreaBottom() {
+        let script = DrelWebRuntimeContract.presentationScript(for: .immersive)
+        XCTAssertTrue(script.hasPrefix("window.__drelPresentation = 'immersive';"))
+        XCTAssertTrue(script.contains("--drel-safe-area-bottom"))
+        XCTAssertTrue(script.contains("window.__drelSafeAreaBottom"))
+        XCTAssertTrue(script.contains("data-drel-bottom-bar"))
+        XCTAssertTrue(script.contains("env(safe-area-inset-bottom"))
+        XCTAssertFalse(
+            DrelWebRuntimeContract.presentationScript(for: .normal).contains("safe-area"),
+            "normal mode must not carry the immersive helper"
         )
     }
 
