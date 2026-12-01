@@ -46,10 +46,18 @@ extension WebViewController {
     /// pages cannot read the Home Indicator height from the layout. Hand it
     /// over as a number once it is known; the document-start script exposes it
     /// as `--drel-safe-area-bottom` for pages that want to pad their own bars.
+    ///
+    /// The same inset is applied to the scroll view, so a page that scrolls
+    /// can scroll its last rows clear of the indicator instead of parking
+    /// them underneath it.
     func publishSafeAreaToPage() {
-        guard browserConfig?.displayMode == .immersive, let webView,
-              let script = safeAreaInsetPublisher.script(forBottomInset: view.safeAreaInsets.bottom)
-        else { return }
+        let bottom = view.safeAreaInsets.bottom
+        guard browserConfig?.displayMode == .immersive, let webView else {
+            safeAreaInsetPublisher.invalidateDocument()
+            return
+        }
+        webView.scrollView.contentInset.bottom = bottom
+        guard let script = safeAreaInsetPublisher.script(forBottomInset: bottom) else { return }
         webView.evaluateJavaScript(script)
     }
 
