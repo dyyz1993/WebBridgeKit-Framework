@@ -218,6 +218,27 @@ final class HTMLAppGatewayConfigurationTests: XCTestCase {
         XCTAssertEqual(migratedRegistry.allGateways(), [official, selfHosted])
     }
 
+    func testStaleRegistryInstanceCannotClobberGatewaySavedByAnotherInstance() throws {
+        let storage = MemoryStorage()
+        // A long-lived instance created at launch, before any custom gateway exists.
+        let stale = HTMLAppGatewayRegistry(storage: storage)
+        let official = HTMLAppGatewayConfiguration(id: "official", name: "Official", baseURL: "https://official.example.com")
+        try stale.save(official, activate: true)
+
+        // A screen the user opens later imports and activates a self-hosted gateway.
+        let settings = HTMLAppGatewayRegistry(storage: storage)
+        let shanbox = HTMLAppGatewayConfiguration(id: "shanbox", name: "Shanbox", baseURL: "https://shanbox.example.com")
+        try settings.save(shanbox, activate: true)
+        XCTAssertEqual(settings.activeGateway(), shanbox)
+
+        // The launch-time instance reads and re-saves the active gateway (app-center reload).
+        XCTAssertEqual(stale.activeGateway(), shanbox, "A stale snapshot must not hide a gateway saved by another instance")
+        try stale.activate(id: official.id)
+        XCTAssertEqual(stale.allGateways().map(\.id), ["official", "shanbox"], "Re-saving from a stale snapshot must not drop another instance's gateway")
+        XCTAssertEqual(HTMLAppGatewayRegistry(storage: storage).activeGateway(), official)
+        XCTAssertEqual(HTMLAppGatewayRegistry(storage: storage).allGateways().count, 2)
+    }
+
     /// A persisted current-host official entry still carrying a rotated-out
     /// public key must refresh to the bundled default; otherwise the stale key
     /// shadows `HTMLAppGatewayDefaults.official` (activeGateway() is consulted

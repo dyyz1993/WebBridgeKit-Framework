@@ -368,6 +368,7 @@ public final class HTMLAppGatewayRegistry {
         }
         lock.lock()
         defer { lock.unlock() }
+        reloadLocked()
         var proposed = state
         proposed.configurations[configuration.id] = configuration
         if activate { proposed.activeGatewayID = configuration.id }
@@ -378,6 +379,7 @@ public final class HTMLAppGatewayRegistry {
     public func activeGateway() -> HTMLAppGatewayConfiguration? {
         lock.lock()
         defer { lock.unlock() }
+        reloadLocked()
         guard let id = state.activeGatewayID else { return nil }
         return state.configurations[id]
     }
@@ -385,12 +387,14 @@ public final class HTMLAppGatewayRegistry {
     public func allGateways() -> [HTMLAppGatewayConfiguration] {
         lock.lock()
         defer { lock.unlock() }
+        reloadLocked()
         return state.configurations.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     public func activate(id: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        reloadLocked()
         guard state.configurations[id] != nil else { return }
         var proposed = state
         proposed.activeGatewayID = id
@@ -401,11 +405,23 @@ public final class HTMLAppGatewayRegistry {
     public func remove(id: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        reloadLocked()
         var proposed = state
         proposed.configurations.removeValue(forKey: id)
         if proposed.activeGatewayID == id { proposed.activeGatewayID = nil }
         try persistLocked(proposed)
         state = proposed
+    }
+
+    /// Host apps keep several registry instances (one per screen). Each one loaded a
+    /// private snapshot in init, so a long-lived instance could later `save`/`activate`
+    /// from a stale snapshot and silently drop a gateway another instance had just
+    /// persisted (Drel: a freshly activated self-hosted gateway vanished on relaunch).
+    /// Reconcile with the stored state under the lock before every read or write.
+    private func reloadLocked() {
+        var loaded = Self.load(storage: storage, key: storageKey)
+        _ = Self.migrateLegacyOfficialGateway(in: &loaded, to: officialGateway)
+        state = loaded
     }
 
     private func persistLocked(_ proposed: State) throws {
