@@ -42,6 +42,9 @@ public class WebBrowserManager: WebBrowserManaging {
     public var appPermissionSettingsPresenter: ((UIViewController, HTMLAppManifest) -> Void)?
     /// 原生网页授权管理页 presenter（SuperApp 注入 WebOriginGrantsView 容器）
     public var webGrantsPresenter: ((UIViewController) -> Void)?
+    /// Host hook for the next immersive web view. Set it before `openBrowser`
+    /// and the hook runs before the first navigation can execute JavaScript.
+    public var immersiveHostExtensionProvider: (() -> WebBrowserHostExtension?)?
 
     // MARK: - Navigation History
 
@@ -522,12 +525,14 @@ public class WebBrowserManager: WebBrowserManaging {
         // must always use WKWebView's file loader instead.
         if !shouldUseManifestLoader(for: url, params: params) {
             let pwaVC = WebViewController()
+            pwaVC.hostExtension = immersiveHostExtensionProvider?()
             _ = pwaVC.view
             pwaVC.configure(with: params)
             pwaVC.title = params.customTitle ?? ((url.host == "localhost") ? nil : url.host)
             pwaVC.hidesBottomBarWhenPushed = params.hideTabBar
             pwaVC.view.accessibilityIdentifier = "browserManager.container"
             pwaVC.webView.accessibilityIdentifier = "browserManager.webView"
+            immersiveHostExtensionProvider = nil
             Task {
                 try? await WebPageHistoryManager.shared.addOrUpdateHistory(url: url, title: pwaVC.title)
             }
@@ -542,11 +547,11 @@ public class WebBrowserManager: WebBrowserManaging {
             // 对于本地URL，需要特殊处理
             let pageName = getPageName(from: url)
             StructuredLogger.shared.debug("[TOOL] [WebBrowserManager] Creating WebBrowserViewController for local URL: \(pageName)", category: .bridge)
-            webVC = WebBrowserViewController(url: url)  // 使用便捷初始化
+            webVC = WebBrowserViewController(url: url, hostExtension: immersiveHostExtensionProvider?())
             webVC.title = params.customTitle ?? pageName
         } else {
             StructuredLogger.shared.debug("[TOOL] [WebBrowserManager] Creating WebBrowserViewController for remote URL", category: .bridge)
-            webVC = WebBrowserViewController(url: url)  // 使用便捷初始化
+            webVC = WebBrowserViewController(url: url, hostExtension: immersiveHostExtensionProvider?())
 
             //  优化：如果是 localhost，不作为标题显示
             let displayTitle = (url.host == "localhost") ? nil : url.host
@@ -562,6 +567,7 @@ public class WebBrowserManager: WebBrowserManaging {
         //  必须在 push 之前设置 hidesBottomBarWhenPushed
         webVC.hidesBottomBarWhenPushed = params.hideTabBar
         webVC.configure(with: params)
+        immersiveHostExtensionProvider = nil
 
         // 添加 accessibility identifier
         webVC.view.accessibilityIdentifier = "browserManager.container"

@@ -51,6 +51,10 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
     /// 浏览器配置
     public var browserConfig: WebBrowserParams?
 
+    /// Host-owned extension installed in `viewDidLoad`, before `configure`
+    /// starts the initial navigation for direct PWA containers.
+    var hostExtension: WebBrowserHostExtension?
+
     /// 右上角 ⋯ 更多菜单入口：收藏等页面操作收进底部弹出菜单，不直露星标。
     /// immersive 模式下由 updateImmersiveChrome() 置空隐藏（沉浸式有自己的 ⋯ 控件）。
     lazy var moreButton: UIBarButtonItem = {
@@ -95,6 +99,7 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
 
         // The Store build must never receive a pre-warmed bridged web view.
         if WebBridgeHostCapabilityPolicy.nativeBridgeEnabled,
+           hostExtension == nil,
            let instance = WebViewPool.shared.acquire() {
             // 使用池中的实例
             self.webView = instance.webView
@@ -136,6 +141,8 @@ public class WebViewController: UIViewController, UINavigationControllerDelegate
             setupBridge()
             StructuredLogger.shared.debug("Created new WebView instance", category: .lifecycle)
         }
+
+        hostExtension?.install(on: webView, bridge: bridge)
 
         installOfflineDiagnosticsSupport()
 

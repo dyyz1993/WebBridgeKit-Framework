@@ -44,6 +44,9 @@ public class WebBrowserViewModel: ViewModel {
     private let webView: WKWebView
     private let jsBridge: WebJavaScriptBridge
 
+    /// Host-owned extension installed before the WebView can load a document.
+    private let hostExtension: WebBrowserHostExtension?
+
     /// 桥接实例（宿主 VC 需要在导航完成后回填页面 meta 声明身份）
     public var bridge: WebJavaScriptBridge { jsBridge }
     public let initialURL: URL?
@@ -63,8 +66,9 @@ public class WebBrowserViewModel: ViewModel {
 
     // MARK: - Initialization
 
-    public init(url: URL? = nil) {
+    public init(url: URL? = nil, hostExtension: WebBrowserHostExtension? = nil) {
         self.initialURL = url
+        self.hostExtension = hostExtension
 
         // 创建 WebView 配置和 Bridge
         let (configuration, bridge) = WKWebViewConfiguration.createDefault()
@@ -94,6 +98,8 @@ public class WebBrowserViewModel: ViewModel {
 
         // 设置 bridge 的 webView
         self.jsBridge.setWebView(self.webView)
+
+        hostExtension?.install(on: self.webView, bridge: self.jsBridge)
 
         // 设置初始 URL
         if let url = url {
@@ -244,6 +250,13 @@ public class WebBrowserViewModel: ViewModel {
 }
 
 // MARK: - WKWebViewConfiguration Extension
+
+/// A host-owned hook for immersive browser instances. `install` runs after the
+/// native bridge is bound but before the initial navigation starts, so product
+/// code can safely add document-start scripts and dedicated message handlers.
+public protocol WebBrowserHostExtension: AnyObject {
+    func install(on webView: WKWebView, bridge: WebJavaScriptBridge)
+}
 
 extension WKWebViewConfiguration {
     /// 创建默认配置，返回配置和 bridge

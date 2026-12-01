@@ -160,8 +160,8 @@ public class WebBrowserViewController: BaseViewController<WebBrowserViewModel> {
     }
 
     /// 便捷初始化 - 支持加载 URL
-    convenience init(url: URL) {
-        self.init(viewModel: WebBrowserViewModel(url: url))
+    convenience init(url: URL, hostExtension: WebBrowserHostExtension? = nil) {
+        self.init(viewModel: WebBrowserViewModel(url: url, hostExtension: hostExtension))
         webView.navigationDelegate = self
         StructuredLogger.shared.debug("[TOOL] WebBrowserViewController init - URL: \(url.absoluteString)", category: .navigation)
         StructuredLogger.shared.debug("[TOOL] navigationDelegate set", category: .navigation)

@@ -40,6 +40,12 @@ extension WebViewController {
         webView.navigationDelegate = self
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
 
+        if let hostExtension {
+            let bridge = WebBridgePool.shared.acquireBridge()
+            bridge.setWebView(webView)
+            hostExtension.install(on: webView, bridge: bridge)
+        }
+
         view.addSubview(webView)
         // In normal (navigated) mode the web view stops above the Home
         // Indicator, so a page's own `bottom: 0` bar lands where it is
