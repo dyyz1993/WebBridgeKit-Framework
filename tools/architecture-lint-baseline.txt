@@ -11,8 +11,8 @@ Sources/Controllers/WebBrowserViewController+Pages.swift 507
 Sources/Controllers/WebBrowserViewController.swift 747
 Sources/Controllers/WebCacheDebugPanelViewController+Cells.swift 566
 Sources/Controllers/WebPageHistoryViewController.swift 519
-Sources/Controllers/WebViewController.swift 732
-Sources/Core/WebBrowserManager.swift 698
+Sources/Controllers/WebViewController.swift 735
+Sources/Core/WebBrowserManager.swift 704
 Sources/Core/WebJavaScriptBridge.swift 1342
 Sources/Handlers/ManifestLoader/LazyManifestLoader.swift 723
 Sources/Handlers/ManifestLoader/PersistentManifestLoader.swift 820
