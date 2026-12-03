@@ -52,8 +52,14 @@ public final class WebBlobStore {
     private let timeToLive: TimeInterval
     private let quotaBytes: Int64
     private let now: () -> Date
+    private struct Entry {
+        let url: URL
+        let createdAt: Date
+        let mimeType: String
+    }
+
     private let lock = NSLock()
-    private var index: [String: URL] = [:]
+    private var index: [String: Entry] = [:]
 
     public init(
         rootDirectory: URL = WebBlobStore.defaultRootDirectory(),
@@ -103,7 +109,7 @@ public final class WebBlobStore {
             createdAt: created, expiresAt: created.addingTimeInterval(timeToLive)
         )
         lock.lock()
-        index[token] = fileURL
+        index[token] = Entry(url: fileURL, createdAt: created, mimeType: mimeType)
         lock.unlock()
         evictIfNeeded()
         return blob
@@ -120,24 +126,21 @@ public final class WebBlobStore {
     /// Resolves a token to its file, or throws `notFound` / `expired`.
     public func file(for token: String) throws -> WebBlobFile {
         lock.lock()
-        let fileURL = index[token]
+        let entry = index[token]
         lock.unlock()
-        guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else {
+        guard let entry, FileManager.default.fileExists(atPath: entry.url.path) else {
             throw WebBlobStoreError.notFound
         }
-        let attributes = Self.attributes(at: fileURL)
-        let created = attributes?[.creationDate] as? Date ?? now()
-        let expiresAt = created.addingTimeInterval(timeToLive)
+        let expiresAt = entry.createdAt.addingTimeInterval(timeToLive)
         guard expiresAt > now() else {
-            try? FileManager.default.removeItem(at: fileURL)
+            try? FileManager.default.removeItem(at: entry.url)
             lock.lock(); index[token] = nil; lock.unlock()
             throw WebBlobStoreError.expired
         }
-        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         return WebBlobFile(
-            id: token, fileName: fileURL.lastPathComponent, url: fileURL, size: size,
-            mimeType: WebBlobStore.mimeType(forExtension: fileURL.pathExtension),
-            createdAt: created, expiresAt: expiresAt
+            id: token, fileName: entry.url.lastPathComponent, url: entry.url,
+            size: Self.fileSize(at: entry.url), mimeType: entry.mimeType,
+            createdAt: entry.createdAt, expiresAt: expiresAt
         )
     }
 
@@ -146,8 +149,8 @@ public final class WebBlobStore {
         lock.lock()
         let urls = Array(index.values)
         lock.unlock()
-        return urls.reduce(0) { sum, url in
-            sum + Self.fileSize(at: url)
+        return urls.reduce(0) { sum, entry in
+            sum + Self.fileSize(at: entry.url)
         }
     }
 
@@ -162,7 +165,7 @@ public final class WebBlobStore {
     public func removeSession(appID: String) {
         let directory = rootDirectory.appendingPathComponent(Self.scopeDirectory(appID: appID), isDirectory: true)
         lock.lock()
-        index = index.filter { !$0.value.hasDirectoryPrefix(directory) }
+        index = index.filter { !$0.value.url.hasDirectoryPrefix(directory) }
         lock.unlock()
         try? FileManager.default.removeItem(at: directory)
     }
@@ -173,7 +176,7 @@ public final class WebBlobStore {
             .appendingPathComponent(Self.scopeDirectory(appID: appID), isDirectory: true)
             .appendingPathComponent(taskID, isDirectory: true)
         lock.lock()
-        index = index.filter { !$0.value.hasDirectoryPrefix(directory) }
+        index = index.filter { !$0.value.url.hasDirectoryPrefix(directory) }
         lock.unlock()
         try? FileManager.default.removeItem(at: directory)
     }
@@ -197,29 +200,26 @@ public final class WebBlobStore {
         let current = now()
         var survivors: [(URL, Date, Int64)] = []
         lock.lock()
-        let urls = Array(index.values)
+        let entries = index
         lock.unlock()
-        for url in urls {
-            let attributes = Self.attributes(at: url)
-            guard let attributes,
-                  let created = attributes[.creationDate] as? Date,
-                  FileManager.default.fileExists(atPath: url.path) else {
-                lock.lock(); index = index.filter { $0.value != url }; lock.unlock()
+        for (token, entry) in entries {
+            guard FileManager.default.fileExists(atPath: entry.url.path) else {
+                lock.lock(); index[token] = nil; lock.unlock()
                 continue
             }
-            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-            if created.addingTimeInterval(timeToLive) <= current {
-                try? FileManager.default.removeItem(at: url)
-                lock.lock(); index = index.filter { $0.value != url }; lock.unlock()
+            let size = Self.fileSize(at: entry.url)
+            if entry.createdAt.addingTimeInterval(timeToLive) <= current {
+                try? FileManager.default.removeItem(at: entry.url)
+                lock.lock(); index[token] = nil; lock.unlock()
             } else {
-                survivors.append((url, created, size))
+                survivors.append((entry.url, entry.createdAt, size))
             }
         }
         var total = survivors.reduce(0) { $0 + $1.2 }
         guard total > quotaBytes else { return }
         for (url, _, size) in survivors.sorted(by: { $0.1 < $1.1 }) where total > quotaBytes {
             try? FileManager.default.removeItem(at: url)
-            lock.lock(); index = index.filter { $0.value != url }; lock.unlock()
+            lock.lock(); index = index.filter { $0.value.url != url }; lock.unlock()
             total -= size
         }
     }
@@ -277,11 +277,12 @@ public final class WebBlobStore {
         guard let enumerator = FileManager.default.enumerator(
             at: rootDirectory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
         ) else { return }
-        var rebuilt: [String: URL] = [:]
+        var rebuilt: [String: Entry] = [:]
         for case let url as URL in enumerator {
             let token = url.deletingPathExtension().lastPathComponent
             guard token.count == 32, token.allSatisfy({ $0.isHexDigit }) else { continue }
-            rebuilt[token] = url
+            let created = (Self.attributes(at: url)?[.creationDate] as? Date) ?? now()
+            rebuilt[token] = Entry(url: url, createdAt: created, mimeType: Self.mimeType(forExtension: url.pathExtension))
         }
         lock.lock()
         index = rebuilt

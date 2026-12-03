@@ -19,7 +19,7 @@ public enum WebBlobURLSchemeError: Error, Equatable {
         case .navigationNotAllowed: return URLError(.unsupportedURL)
         case .notFound: return URLError(.fileDoesNotExist)
         case .expired: return URLError(.resourceUnavailable)
-        case .unreadable: return URLError(.fileReadUnknown)
+        case .unreadable: return URLError(.cannotOpenFile)
         }
     }
 }

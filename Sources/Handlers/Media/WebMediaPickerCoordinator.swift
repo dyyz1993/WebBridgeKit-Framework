@@ -102,6 +102,6 @@ final class WebMediaPickerCoordinator: NSObject, PHPickerViewControllerDelegate,
 
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         guard let handler else { return }
-        picker.dismiss(animated: true) { handler.userCancelled(task) }
+        picker.dismiss(animated: true) { handler.userCancelled(self.task) }
     }
 }

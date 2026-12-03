@@ -185,7 +185,7 @@ public enum WebImageTranscoder {
         let thumbnailOptions: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: limit,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailWithTransform: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCache: false
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
@@ -228,9 +228,9 @@ public enum WebImageTranscoder {
         guard let identifier = options.format.utType?.identifier else {
             throw WebMediaPickError.encodeUnsupported(options.format.rawValue)
         }
-        var data = Data()
+        let mutableData = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
-            &data, identifier as CFString, 1, nil
+            mutableData, identifier as CFString, 1, nil
         ) else {
             throw WebMediaPickError.encodeUnsupported(options.format.rawValue)
         }
@@ -253,6 +253,6 @@ public enum WebImageTranscoder {
         guard CGImageDestinationFinalize(destination) else {
             throw WebMediaPickError.encodeUnsupported(options.format.rawValue)
         }
-        return data
+        return mutableData as Data
     }
 }

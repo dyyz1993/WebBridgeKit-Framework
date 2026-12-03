@@ -10,7 +10,7 @@ final class WebBlobStoreTests: XCTestCase {
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("wbk-blob-tests-\(UUID().uuidString)", isDirectory: true)
-        now = Date(timeIntervalSince1970: 1_800_000_000)
+        now = Date()
     }
 
     override func tearDownWithError() throws {
@@ -155,7 +155,9 @@ final class WebBlobURLSchemeHandlerTests: XCTestCase {
 /// Image transcoding and option validation.
 final class WebImageTranscoderTests: XCTestCase {
     private func pngImage(width: Int, height: Int) throws -> URL {
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
         let image = renderer.image { context in
             UIColor.systemRed.setFill()
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -273,7 +275,7 @@ final class WebMediaPickerHandlerTests: XCTestCase {
             first = value as? [String: Any]
             started.fulfill()
         }
-        XCTAssertEqual(first, nil, "the pick stays pending until the user acts")
+        XCTAssertNil(first, "the pick stays pending until the user acts")
         handler.htmlAppCapabilityDidRevoke()
         wait(for: [started], timeout: 2)
         XCTAssertEqual(first?["code"] as? Int, 499, "the pending pick resolves with the cancel payload")

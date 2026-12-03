@@ -77,7 +77,7 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
         let maxCount = (params["maxCount"] as? NSNumber)?.intValue ?? 1
         if maxCount > maximumCount { return .failure(.tooMany(maximumCount)) }
         if maxCount < 1 { problems.append("maxCount") }
-        let options: WebImageTranscodeOptions
+        var options = WebImageTranscodeOptions.default
         switch WebImageTranscodeOptions.parse(params) {
         case .failure(.invalidParams(let fields)): problems += fields
         case .failure(let error): return .failure(error)
@@ -96,12 +96,12 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
     // MARK: - Starting
 
     private func start(_ request: Request, completion: @escaping (Any) -> Void) {
-        guard supportsEncoding(request.options.format) else {
-            reject(.encodeUnsupported(request.options.format.rawValue), completion: completion)
-            return
-        }
         if request.source == .camera, !isCameraAvailable() {
             reject(.sourceUnavailable, completion: completion)
+            return
+        }
+        guard supportsEncoding(request.options.format) else {
+            reject(.encodeUnsupported(request.options.format.rawValue), completion: completion)
             return
         }
         runOnMainThread {
@@ -186,9 +186,8 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
             task.isCancelled = true
             task.presented?.dismiss(animated: true)
             self.store.removeTask(appID: task.appID, taskID: task.id)
-            task.finish(WebMediaPickError.cancelled.response) { [weak self] payload in
-                guard let completion = task.takeCompletion() else { return }
-                self?.resolve(payload, completion: completion)
+            task.finish(WebMediaPickError.cancelled.response) { payload in
+                task.takeCompletion()?(payload)
             }
             self.resolve(["taskId": task.id, "status": "cancelled"], completion: completion)
         }
@@ -223,9 +222,8 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
             task.isCancelled = true
             task.presented?.dismiss(animated: true)
             store.removeTask(appID: task.appID, taskID: task.id)
-            task.finish(WebMediaPickError.cancelled.response) { [weak self] result in
-                guard let completion = task.takeCompletion() else { return }
-                self?.resolve(result, completion: completion)
+            task.finish(WebMediaPickError.cancelled.response) { payload in
+                task.takeCompletion()?(payload)
             }
         }
     }
@@ -300,6 +298,8 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
     }
 
     /// Resolves at most once, always on the main queue, then forgets the task.
+    /// Error payloads (they carry `success: false`) go back verbatim so the
+    /// page sees `code`/`error`; success payloads are wrapped by `resolve`.
     func finish(_ task: PickTask, result: [String: Any]) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -308,7 +308,8 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
             self.lock.unlock()
             task.finish(result) { [weak self] payload in
                 guard let completion = task.takeCompletion() else { return }
-                self?.resolve(payload, completion: completion)
+                if payload["success"] == nil { self?.resolve(payload, completion: completion) }
+                else { completion(payload) }
             }
         }
     }
