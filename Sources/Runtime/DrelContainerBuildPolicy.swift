@@ -173,6 +173,24 @@ public enum DrelWebRuntimeContract {
               var all = document.body ? document.body.querySelectorAll('*') : [];
               var threshold = 24;
               var viewportHeight = window.innerHeight;
+              // A descendant of the bottom band that already pads for the
+              // indicator means the page handles the inset itself.
+              function padsForIndicator(node) {
+                var style = getComputedStyle(node);
+                return (parseFloat(style.paddingBottom) || 0) > threshold ||
+                  (parseFloat(style.marginBottom) || 0) > threshold ||
+                  (parseFloat(style.bottom) || 0) > threshold;
+              }
+              function descendantHandles(el) {
+                var descendants = el.querySelectorAll('*');
+                for (var d = 0; d < descendants.length; d++) {
+                  var node = descendants[d];
+                  var rect = node.getBoundingClientRect();
+                  if (rect.height === 0 || viewportHeight - rect.bottom > threshold) continue;
+                  if (padsForIndicator(node)) return true;
+                }
+                return false;
+              }
               var pageScrolls = Math.max(
                 document.documentElement.scrollHeight,
                 document.body ? document.body.scrollHeight : 0
@@ -199,7 +217,10 @@ public enum DrelWebRuntimeContract {
                   if (flow === document.body || flow === document.documentElement) continue;
                   var flowPosition = getComputedStyle(flow).position;
                   if (flowPosition === 'fixed' || flowPosition === 'absolute') continue;
-                  if (flow.getBoundingClientRect().height >= viewportHeight - threshold) continue;
+                  // A wrapper starts below the status bar, so its height falls
+                  // just short of the viewport; anything this tall is content,
+                  // not a footer.
+                  if (flow.getBoundingClientRect().height >= viewportHeight * 0.6) continue;
                   var depth = 0;
                   for (var node = flow; node; node = node.parentElement) depth++;
                   if (depth < bestDepth) { best = flow; bestDepth = depth; }
@@ -209,13 +230,15 @@ public enum DrelWebRuntimeContract {
               for (var i = 0; i < all.length; i++) {
                 var el = all[i];
                 if (el.hasAttribute('data-drel-bottom-bar')) continue;
+                // Only elements on the Home Indicator can be lifted; an
+                // absolutely positioned control elsewhere on the page is not a
+                // bottom bar.
+                if (touchesBottom.indexOf(el) === -1) continue;
                 var cs = getComputedStyle(el);
                 if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                 var pinned = cs.position === 'fixed' || cs.position === 'absolute';
                 if (!pinned && flowFooters.indexOf(el) === -1) continue;
-                var padding = cs.paddingBottom;
-                var envUsed = /env\\(safe-area/.test(cs.paddingBottom) || /env\\(safe-area/.test(cs.bottom);
-                if (envUsed || (parseFloat(padding) || 0) > threshold) continue;
+                if (padsForIndicator(el) || descendantHandles(el)) continue;
                 el.setAttribute('data-drel-bottom-bar', '');
               }
             }
