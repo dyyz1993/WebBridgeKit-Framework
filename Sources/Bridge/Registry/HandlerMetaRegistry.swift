@@ -33,6 +33,8 @@ public class HandlerMetaRegistry {
             requiresHardware: true
         ))
 
+        registerMedia()
+
         registry.register(HandlerMeta(
             action: "bluetooth",
             category: .hardware,

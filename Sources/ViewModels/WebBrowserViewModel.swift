@@ -304,6 +304,7 @@ extension WKWebViewConfiguration {
         // 5. 注册自定义 Scheme Handler
         ManifestURLSchemeHandler.register(to: config, scheme: "custom")
         ManifestURLSchemeHandler.register(to: config, scheme: "wb-resource")
+        config.setURLSchemeHandler(WebBlobURLSchemeHandler(), forURLScheme: WebBlobURLSchemeHandler.scheme)
 
         return (config, bridge)
     }

@@ -54,7 +54,13 @@
                     if (result.success !== false) {
                         resolve(result);
                     } else {
-                        reject(new Error(result.error || 'Operation failed'));
+                        // Keep the message stable for existing callers, but let
+                        // new handlers surface their machine-readable code.
+                        const error = new Error(result.error || 'Operation failed');
+                        if (result.code !== undefined) { error.code = result.code; }
+                        if (result.errorCode !== undefined) { error.code = result.errorCode; }
+                        error.payload = result;
+                        reject(error);
                     }
                 };
 

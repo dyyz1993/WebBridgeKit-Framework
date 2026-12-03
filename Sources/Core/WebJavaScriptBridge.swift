@@ -132,6 +132,8 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         "addToHomeScreen",
         // 相机
         "camera",
+        // 拍照/选图 + 端侧压缩（临时 blob 回传）
+        "pickImage",
         // 视频流
         "videoStream",
         // 语音识别
@@ -283,6 +285,22 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         managedAppID = appID
         managedDocumentURL = documentURL
         managedLaunchPageURL = documentURL
+        updateHandlerScopes(appID: appID)
+    }
+
+    /// Handlers that keep per-session state learn which app now owns them.
+    private func updateHandlerScopes(appID: String?) {
+        handlersLock.lock()
+        let scoped = nativeHandlers.values.compactMap { $0 as? HTMLAppSessionScopedHandling }
+        handlersLock.unlock()
+        scoped.forEach { $0.htmlAppSessionDidChange(appID: appID) }
+    }
+
+    private func notifySessionScopedHandlers(appID: String?) {
+        handlersLock.lock()
+        let scoped = nativeHandlers.values.compactMap { $0 as? HTMLAppSessionScopedHandling }
+        handlersLock.unlock()
+        scoped.forEach { $0.htmlAppSessionDidEnd(appID: appID) }
     }
 
     public func updateManagedHTMLAppDocumentURL(_ documentURL: URL?) {
@@ -300,6 +318,7 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
 
     private func endManagedHTMLAppSession(appID: String?, documentURL: URL?) {
         stopAudioForSessionEnd()
+        notifySessionScopedHandlers(appID: appID)
         guard let appID else { return }
         cancelPendingAuthorizations(appID: appID)
         guard let documentURL = effectiveManagedDocumentURL(documentURL),
@@ -327,7 +346,7 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
 
         handlersLock.lock()
         let handlers = nativeHandlers.compactMap { action, handler -> HTMLAppCapabilityRevocationHandling? in
-            guard HTMLAppBridgeCapabilityPolicy.capability(for: action, body: [:]) == revocation.capability else {
+            guard HTMLAppBridgeCapabilityPolicy.affectedCapabilities(for: action).contains(revocation.capability) else {
                 return nil
             }
             return handler as? HTMLAppCapabilityRevocationHandling
@@ -413,12 +432,15 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         }
 
         let params = body["params"] as? [String: Any] ?? body
-        // Stopping capture must never require a new gesture or prompt.
+        // Stopping capture or cancelling a pick must never require a new
+        // gesture or prompt: it only tears down work the user already started.
         let isAudioStop = action == "audioLevel" && params["action"] as? String == "stop"
+        let isPickCancel = action == WebMediaPickerHandler.action && params["action"] as? String == "cancel"
+        let isCancellationAction = isAudioStop || isPickCancel
         let audioGenerationAtRequest = audioGeneration(invalidate: isAudioStop)
-        if isAudioStop { cancelManagedGatewayRequests() }
+        if isCancellationAction { cancelManagedGatewayRequests() }
         let authorize: (@escaping (AuthorizationDecision) -> Void) -> Void = { done in
-            if isAudioStop { done(.allowed) }
+            if isCancellationAction { done(.allowed) }
             else { self.authorizeIfNeeded(action: action, body: body, completion: done) }
         }
         authorize { [weak self] authorization in
@@ -512,6 +534,33 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                                        "systemPermission": systemPermission, "requiresUserGesture": true]
             if let scope { info["grantScope"] = scope }
             actions[action.rawValue] = info
+        }
+        // Capability-backed media actions (not V2 controlled actions): a page
+        // discovers support from this entry instead of sniffing the user agent.
+        for action in HTMLAppBridgeCapabilityPolicy.mediaActions {
+            let supported = WebBridgeHostCapabilityPolicy.nativeActionAllowlist?.contains(action) ?? true
+            let capability = HTMLAppBridgeCapabilityPolicy.capability(for: action, body: [:])
+            let declared = pageAllowed && capability.map { manifest?.capabilities.contains($0) } == true
+            var info: [String: Any] = ["supported": supported, "declared": declared, "requiresUserGesture": true]
+            if let capability {
+                info["capability"] = capability.rawValue
+                var appPermission = "unavailable"
+                var systemPermission = "unavailable"
+                if declared && supported, let subject {
+                    appPermission = permissionLedger.grant(for: subject, capability: capability) != nil
+                        ? "granted" : "notDetermined"
+                    systemPermission = nativeAuthorizationProvider.authorizationStatus(for: capability).rawValue
+                }
+                info["appPermission"] = appPermission
+                info["systemPermission"] = systemPermission
+            }
+            if action == WebMediaPickerHandler.action {
+                info["protocol"] = "1"
+                info["maxCount"] = WebMediaPickerHandler.maximumCount
+                info["formats"] = WebImageTranscoder.supportedFormats()
+                info["maxDimensionChoices"] = [0, 1280, 1920, 2560]
+            }
+            actions[action] = info
         }
         return ["schemaVersion": "1", "actions": actions]
     }
@@ -943,6 +992,9 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
 
         // 相机
         handlerFactories["camera"] = { WebCameraHandler() }
+
+        // 拍照/选图 + 端侧压缩，结果以 wbk-blob:// 临时 URL 回传
+        handlerFactories["pickImage"] = { WebMediaPickerHandler() }
 
         // 视频流
         handlerFactories["videoStream"] = { WebVideoHandler() }
