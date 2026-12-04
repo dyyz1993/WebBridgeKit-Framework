@@ -58,7 +58,7 @@ public final class WebVideoPickerHandler: BaseWebNativeHandler,
     static func parse(_ params: [String: Any]) -> Result<Request, WebVideoPickError> {
         var problems: [String] = []
         if let raw = params["source"] as? String {
-            guard raw == "library" else { problems.append("source") }
+            guard raw == "library" else { return .failure(.invalidParams(["source"])) }
         } else if params["source"] != nil {
             problems.append("source")
         }
@@ -68,6 +68,7 @@ public final class WebVideoPickerHandler: BaseWebNativeHandler,
         switch WebVideoTranscodeOptions.parse(params) {
         case .failure(.invalidParams(let fields)):
             problems += fields
+            return .failure(.invalidParams(problems))
         case .failure(let error):
             return .failure(error)
         case .success(let options):
