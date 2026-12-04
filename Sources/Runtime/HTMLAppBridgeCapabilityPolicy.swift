@@ -11,10 +11,23 @@ public protocol HTMLAppCapabilityRevocationHandling: AnyObject {
     func htmlAppCapabilityDidRevoke()
 }
 
+/// Adopted by handlers that hold per-session state (temporary files, scoped
+/// storage). The bridge tells them when the managed HTML app session ends.
+public protocol HTMLAppSessionScopedHandling: AnyObject {
+    /// The managed app changed (nil when the page is not a managed app).
+    func htmlAppSessionDidChange(appID: String?)
+    /// The managed session ended; release everything it owned.
+    func htmlAppSessionDidEnd(appID: String?)
+}
+
 /// The single mapping between JavaScript Bridge actions and managed-PWA
 /// capabilities. Actions not listed here remain available to ordinary web
 /// pages and do not receive access to protected native data or hardware.
 public enum HTMLAppBridgeCapabilityPolicy {
+    /// Capability-backed actions outside the V2 controlled set. `getCapabilities`
+    /// reports them so pages can detect support without user-agent sniffing.
+    public static let mediaActions: [String] = ["photo", "camera", "file", "pickImage"]
+
     public static func controlledAction(for action: String) -> HTMLAppControlledAction? {
         switch action {
         case "haptic": return .haptic
@@ -46,6 +59,8 @@ public enum HTMLAppBridgeCapabilityPolicy {
         // mirroring：只读投屏状态查询，不涉及用户隐私，免授权
         case "mirroring": return nil
         case "photo": return .photoLibrary
+        case "pickImage":
+            return parameters(in: body)["source"] as? String == "camera" ? .camera : .photoLibrary
         case "scan": return .scan
         case "sensors": return .motion
         case "share": return .share
@@ -104,6 +119,13 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case .clipboard, .getLocation, .sensors, .audioLevel: return true
         case .haptic, .vibrate, .share, .fullscreen, .addToHomeScreen: return false
         }
+    }
+
+    /// Every capability an action may touch, regardless of parameters. Used to
+    /// route revocations: `pickImage` can use either the library or the camera.
+    public static func affectedCapabilities(for action: String) -> [HTMLAppCapability] {
+        if action == "pickImage" { return [.photoLibrary, .camera] }
+        return [capability(for: action, body: [:])].compactMap { $0 }
     }
 
     private static func parameters(in body: [String: Any]) -> [String: Any] {

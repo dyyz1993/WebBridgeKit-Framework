@@ -161,7 +161,11 @@ final class WebBrowserParamsTests: XCTestCase {
     /// scrolling-page case is covered by the simulator probe instead (a
     /// third file load in one test process never finishes).
     @MainActor
-    private func immersiveProbe(markup: String, inset: Double = 34) throws -> [String: Any] {
+    private func immersiveProbe(
+        markup: String,
+        inset: Double = 34,
+        reportScript: String = WebBrowserParamsTests.probeReportScript
+    ) throws -> [String: Any] {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
             source: "window.__drelSafeAreaBottom = \(inset);",
@@ -190,7 +194,7 @@ final class WebBrowserParamsTests: XCTestCase {
         let evaluated = expectation(description: "probe evaluated")
         var report: [String: Any]?
         var evaluationError: Error?
-        webView.evaluateJavaScript(Self.probeReportScript) { value, error in
+        webView.evaluateJavaScript(reportScript) { value, error in
             report = value as? [String: Any]
             evaluationError = error
             evaluated.fulfill()
@@ -277,6 +281,61 @@ final class WebBrowserParamsTests: XCTestCase {
         XCTAssertEqual(bars.count, 1)
         XCTAssertEqual(bars.first?["tagged"] as? Bool, true)
         XCTAssertEqual(bars.first?["paddingBottom"] as? String, "34px")
+    }
+
+    /// A chat shell whose composer already pads for the indicator (VOT reads
+    /// `env(safe-area-inset-bottom)`) must be left alone: the stage wrapper
+    /// under the status bar is not a footer, and absolutely positioned message
+    /// controls elsewhere on the page are not bottom bars.
+    @MainActor
+    func testImmersiveScriptLeavesASelfPaddedShellAlone() throws {
+        let report = try immersiveProbe(markup: selfPaddedShellDocument, reportScript: Self.selfPaddedReportScript)
+        let elements = report["elements"] as? [[String: Any]] ?? []
+        XCTAssertEqual(
+            elements.map { $0["id"] as? String },
+            ["stage", "chat", "composer", "actions"],
+            "probe lists every shell element"
+        )
+        for element in elements {
+            XCTAssertFalse(element["tagged"] as? Bool ?? true, "\(element["id"] ?? "") must not be tagged")
+        }
+        let composer = elements.first { $0["id"] as? String == "composer" }
+        XCTAssertEqual(composer?["paddingBottom"] as? String, "34px", "the page's own padding is untouched")
+        XCTAssertEqual(composer?["bottom"] as? Int, 700, "the composer still ends at the viewport bottom")
+    }
+
+    private static var selfPaddedReportScript: String {
+        """
+        (function () {
+          return {
+            elements: ['stage', 'chat', 'composer', 'actions'].map(function (id) {
+              var el = document.getElementById(id);
+              var cs = getComputedStyle(el);
+              return {
+                id: id,
+                tagged: el.hasAttribute('data-drel-bottom-bar'),
+                paddingBottom: cs.paddingBottom,
+                bottom: Math.round(el.getBoundingClientRect().bottom)
+              };
+            })
+          };
+        })()
+        """
+    }
+
+    private var selfPaddedShellDocument: String {
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
+        + "<style>html,body{margin:0;height:100%;background:#111;overflow:hidden}"
+        + "#app{height:100%;padding-top:47px;box-sizing:border-box}"
+        + "#stage{height:100%}#chat{display:flex;flex-direction:column;height:100%}"
+        + "#messages{flex:1;overflow:auto;position:relative}"
+        + "#composer{padding:4px 12px 34px}"
+        + "#actions{position:absolute;top:8px;right:8px;width:44px;height:44px}"
+        + "</style></head><body><div id=\"app\"><div id=\"stage\"><div id=\"chat\">"
+        + "<div id=\"messages\"><p>message</p><div id=\"actions\">a</div></div>"
+        + "<div id=\"composer\"><textarea></textarea></div>"
+        + "</div></div></div></body></html>"
     }
 
     @MainActor

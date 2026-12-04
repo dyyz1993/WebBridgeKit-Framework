@@ -91,10 +91,10 @@ window.BarkBridge.call('getPermissionStatus');
 
 | 能力（capability） | 触发 action | 面板上显示名 |
 |---|---|---|
-| camera | `camera` `videoStream` | 相机 |
+| camera | `camera` `videoStream` `pickImage`(source=camera) | 相机 |
 | microphone | `audioLevel` `speech` | 麦克风 |
 | location | `getLocation` | 位置 |
-| photoLibrary | `photo` `media(saveImage)` | 照片 |
+| photoLibrary | `photo` `pickImage` `media(saveImage)` | 照片 |
 | clipboard | `clipboard` | 剪贴板 |
 | contacts | `contacts` | 通讯录 |
 | scan | `scan` | 扫码 |
@@ -116,6 +116,40 @@ window.BarkBridge.call('getPermissionStatus');
    - **始终允许**：落盘持久，直到用户在原生界面撤销
 3. iOS 系统层是第二道门（系统拒绝时面板无法翻案，会引导去系统设置）
 4. 撤销授权后再次调用 → 面板重新弹出
+
+### 4.1 选图 / 拍照 + 端侧压缩（`pickImage`）
+
+纯 HTML 在 WKWebView 里处理「拍照/选图 → 压缩 → 上传」内存不可控、画质不可调；`pickImage` 在原生层完成降采样与重编码，结果以**短期 `wbk-blob://` URL**（默认 10 分钟过期）回传，不走 base64。完整契约见 [docs/api/media-pick-v1.md](api/media-pick-v1.md)。
+
+```js
+// 1. 能力检测：看 SDK 报告，不要判断 UA
+const caps = await BarkBridge.call('getCapabilities')
+const pick = caps.data?.actions?.pickImage
+if (!pick?.supported || !pick.declared) { /* 回退到 <input type=file accept="image/*"> */ }
+
+// 2. 选图并压缩（需要用户手势；首次会弹授权面板）
+const result = await BarkBridge.call('pickImage', {
+  source: 'library',      // 'camera' | 'library'
+  maxCount: 3,            // 相册 1–9；相机固定 1
+  quality: 0.8,           // 0–1
+  maxDimension: 1920,     // 最长边；0 = 原始分辨率
+  format: 'jpeg',         // jpeg | png | heic | webp（以 caps.data.actions.pickImage.formats 为准）
+  stripLocation: true, keepExif: false
+})
+if (result.data.cancelled) return
+// 3. 拿 URL 上传（file:// 离线包同样可用）
+const form = new FormData()
+for (const file of result.data.files) {
+  const blob = await fetch(file.url).then(r => r.blob())
+  form.append('files', blob, file.name)
+}
+// 进度事件：window.addEventListener('bark_onPickImageProgress', e => e.detail)  {taskId,index,total,phase}
+// 取消：await BarkBridge.call('pickImage', {action:'cancel', taskId: result.data.taskId})
+```
+
+错误码（Promise 拒绝时 `error.code`，`error.message` 为稳定名称）：400 `INVALID_PARAMS`、403 `PERMISSION_DENIED`、404 `SOURCE_UNAVAILABLE`（设备无相机）、415 `DECODE_FAILED`、422 `ENCODE_UNSUPPORTED`、429 `TOO_MANY`、499 `CANCELLED`、500 `IO_ERROR`、503 `BLOB_STORE_FULL`、504 `TIMEOUT`。
+
+限制：单文件 ≤ 512 MiB（总配额，超限逐出最旧）；单次 ≤ 9 张；临时文件在 HTML 应用会话结束、能力撤销或 10 分钟后清理，页面必须把 blob 当临时资源，不要当持久存储。
 
 ## 5. 授权数据与撤销
 

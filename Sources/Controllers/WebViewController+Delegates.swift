@@ -35,6 +35,7 @@ extension WebViewController {
 
         ManifestURLSchemeHandler.register(to: config, scheme: "wb-resource")
         StructuredLogger.shared.info("[OK] [ManifestCache] Registered wb-resource:// URLSchemeHandler", category: .cache)
+        config.setURLSchemeHandler(WebBlobURLSchemeHandler(), forURLScheme: WebBlobURLSchemeHandler.scheme)
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
