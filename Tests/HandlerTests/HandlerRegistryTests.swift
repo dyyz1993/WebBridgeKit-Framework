@@ -17,6 +17,7 @@ final class HandlerRegistryTests: XCTestCase {
         "vibrate",
         "photo",
         "pickImage",
+        "pickVideo",
         "media",
         "share",
         "audioLevel",
