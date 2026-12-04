@@ -151,6 +151,10 @@ for (const file of result.data.files) {
 
 限制：单文件 ≤ 512 MiB（总配额，超限逐出最旧）；单次 ≤ 9 张；临时文件在 HTML 应用会话结束、能力撤销或 10 分钟后清理，页面必须把 blob 当临时资源，不要当持久存储。
 
+### 4.2 选视频 + 端侧导出压缩（`pickVideo`）
+
+纯 HTML 在 WKWebView 里处理视频压缩内存和电量都不合适；`pickVideo` 在原生层完成相册选视频、MP4/H.264 导出、可选帧率限制和时长裁剪，结果以短期 `wbk-blob://` URL 返回。完整契约见 [docs/api/media-pick-video-v1.md](api/media-pick-video-v1.md)。
+
 ## 5. 授权数据与撤销
 
 - 存储：本机 `UserDefaults`（key `com.webbridgekit.html-app-runtime.permission-grants`）

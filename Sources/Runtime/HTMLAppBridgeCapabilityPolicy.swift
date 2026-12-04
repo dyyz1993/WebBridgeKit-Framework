@@ -26,7 +26,7 @@ public protocol HTMLAppSessionScopedHandling: AnyObject {
 public enum HTMLAppBridgeCapabilityPolicy {
     /// Capability-backed actions outside the V2 controlled set. `getCapabilities`
     /// reports them so pages can detect support without user-agent sniffing.
-    public static let mediaActions: [String] = ["photo", "camera", "file", "pickImage"]
+    public static let mediaActions: [String] = ["photo", "camera", "file", "pickImage", "pickVideo"]
 
     public static func controlledAction(for action: String) -> HTMLAppControlledAction? {
         switch action {
@@ -61,6 +61,8 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case "photo": return .photoLibrary
         case "pickImage":
             return parameters(in: body)["source"] as? String == "camera" ? .camera : .photoLibrary
+        case "pickVideo":
+            return .photoLibrary
         case "scan": return .scan
         case "sensors": return .motion
         case "share": return .share
@@ -125,6 +127,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
     /// route revocations: `pickImage` can use either the library or the camera.
     public static func affectedCapabilities(for action: String) -> [HTMLAppCapability] {
         if action == "pickImage" { return [.photoLibrary, .camera] }
+        if action == "pickVideo" { return [.photoLibrary] }
         return [capability(for: action, body: [:])].compactMap { $0 }
     }
 

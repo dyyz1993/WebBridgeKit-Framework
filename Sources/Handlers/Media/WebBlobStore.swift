@@ -100,6 +100,28 @@ public final class WebBlobStore {
         return register(fileURL: fileURL, token: token, fileName: fileName, mimeType: mimeType, size: Int64(data.count))
     }
 
+    /// Moves a file into the blob store without loading it into memory.
+    /// Falls back to a copy when the source and destination are on different volumes.
+    public func stageFile(
+        at sourceURL: URL, appID: String, taskID: String, fileExtension: String, mimeType: String
+    ) throws -> WebBlobFile {
+        let token = Self.makeToken()
+        let directory = try taskDirectory(appID: appID, taskID: taskID)
+        let fileName = "\(token).\(fileExtension)"
+        let fileURL = directory.appendingPathComponent(fileName)
+        do {
+            try FileManager.default.moveItem(at: sourceURL, to: fileURL)
+        } catch {
+            do {
+                try FileManager.default.copyItem(at: sourceURL, to: fileURL)
+            } catch {
+                throw WebBlobStoreError.io(underlying: error.localizedDescription)
+            }
+        }
+        let size = Self.fileSize(at: fileURL)
+        return register(fileURL: fileURL, token: token, fileName: fileName, mimeType: mimeType, size: size)
+    }
+
     private func register(
         fileURL: URL, token: String, fileName: String, mimeType: String, size: Int64
     ) -> WebBlobFile {

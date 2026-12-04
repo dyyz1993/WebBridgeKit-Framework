@@ -10,29 +10,6 @@ import Foundation
 import WebKit
 import UIKit
 
-private final class WBKUserGestureRecognizer: UIGestureRecognizer {
-    private let lock = NSLock()
-    private(set) var lastTouchAt: Date?
-
-    func consumeRecentUserGesture() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let lastTouchAt, Date().timeIntervalSince(lastTouchAt) <= 1.5 else { return false }
-        self.lastTouchAt = nil
-        return true
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        lock.lock()
-        lastTouchAt = Date()
-        lock.unlock()
-        state = .failed
-    }
-
-    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-}
-
 // Framework imports
 
 /// JS-OC 通信桥接核心类
@@ -105,88 +82,6 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
     private var commandHistory: [CommandTraceEntry] = []
     private let historyLock = NSLock()
     private let maxHistorySize = 100
-
-    // MARK: - Security: Command Allowlist
-
-    /// 允许的 JS Bridge 命令列表（安全边界）
-    /// 在开发模式下可以放宽限制，但生产环境必须严格验证
-    private static let ALLOWED_COMMANDS: Set<String> = [
-        // 基础功能
-        "share",
-        "getCapabilities",
-        "getLocation",
-        "requestPermission",
-        // 系统信息
-        "getSystemInfo",
-        "getNetworkInfo",
-        // 交互反馈
-        "haptic",
-        "vibrate",
-        // 宿主显示模式
-        "fullscreen",
-        // 剪贴板
-        "clipboard",
-        // 扫码
-        "scan",
-        // 添加到主页（宿主注册实现）
-        "addToHomeScreen",
-        // 相机
-        "camera",
-        // 拍照/选图 + 端侧压缩（临时 blob 回传）
-        "pickImage",
-        // 视频流
-        "videoStream",
-        // 语音识别
-        "speech",
-        // 实时音频音量监控
-        "audioLevel",
-        // 通讯录
-        "contacts",
-        // 屏幕控制
-        "screen",
-        // 布局控制
-        "layout",
-        // 投屏控制
-        "mirroring",
-        // 传感器控制
-        "sensors",
-        // 媒体与文件
-        "media",
-        // 系统增强
-        "systemExtra",
-        // 语音合成
-        "tts",
-        // 蓝牙控制
-        "bluetooth",
-        // 文件选择
-        "file",
-        // 权限状态查询
-        "getPermissionStatus",
-        // 打开系统设置
-        "openSettings",
-        // 打开本地页面
-        "openPage",
-        // 关闭当前页面
-        "closePage",
-        // 获取导航历史
-        "getHistory",
-        // 获取透传参数
-        "getPayload",
-        // 后退
-        "goBack",
-        // 设置弹窗参数
-        "setModal",
-        // 手势监控
-        "gesture",
-        // 缓存调试
-        "cacheDebug",
-        // 页面缓存管理
-        "page",
-        // 本地通知（非 APNs）
-        "showNotification",
-        // 相册选择 (iOS 14+)
-        "photo"
-    ]
 
     // MARK: - Initialization
 
@@ -559,6 +454,12 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                 info["maxCount"] = WebMediaPickerHandler.maximumCount
                 info["formats"] = WebImageTranscoder.supportedFormats()
                 info["maxDimensionChoices"] = [0, 1280, 1920, 2560]
+            }
+            if action == WebVideoPickerHandler.action {
+                info["protocol"] = "1"
+                info["maxCount"] = WebVideoPickerHandler.maximumCount
+                info["formats"] = WebVideoFormat.allCases.map(\.rawValue)
+                info["presets"] = WebVideoTranscodeOptions.Preset.allCases.map(\.rawValue)
             }
             actions[action] = info
         }
@@ -995,6 +896,8 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
 
         // 拍照/选图 + 端侧压缩，结果以 wbk-blob:// 临时 URL 回传
         handlerFactories["pickImage"] = { WebMediaPickerHandler() }
+        // 选视频 + 端侧导出压缩，结果以 wbk-blob:// 临时 URL 回传
+        handlerFactories["pickVideo"] = { WebVideoPickerHandler() }
 
         // 视频流
         handlerFactories["videoStream"] = { WebVideoHandler() }
