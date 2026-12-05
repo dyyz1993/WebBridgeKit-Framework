@@ -34,7 +34,18 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
     /// must call back exactly once with the edited image, or `nil` when the
     /// user cancels. `nil` (the default) skips editing even when the page
     /// asked for it.
-    public var annotationEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)?
+    ///
+    /// Handlers are created per bridge, so hosts set the static
+    /// `WebCaptureHandler.annotationEditor` once at startup; the instance
+    /// property is a per-handler override used by tests.
+    public static var annotationEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)?
+    public var annotationEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)? {
+        didSet { effectiveEditor = annotationEditor }
+    }
+    private var effectiveEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)?
+    var editor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)? {
+        effectiveEditor ?? Self.annotationEditor
+    }
 
     // Injectable seams for tests.
     var store: WebBlobStore = .shared
@@ -201,7 +212,7 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         }
 
         runOnMainThread {
-            if edit, let editor = self.annotationEditor {
+            if edit, let editor = self.editor {
                 editor(image, continueWith)
             } else {
                 continueWith(image)
