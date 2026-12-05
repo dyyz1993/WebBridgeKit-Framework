@@ -1,0 +1,234 @@
+//
+//  WebCaptureHandler.swift
+//  WebBridgeKit
+//
+//  `captureScreenshot`: the page asks for a picture of itself. The snapshot
+//  is rendered by WebKit in the web process (`takeSnapshot`), so the main
+//  thread stays free and native chrome (navigation bar, keyboard) is never
+//  included. The host may present an annotation editor before the picture
+//  is encoded; the result is handed back as a short-lived `wbk-blob://` URL,
+//  never as base64, so a screenshot never passes through the JS heap.
+//
+
+import Foundation
+import UIKit
+import WebKit
+
+public final class WebCaptureHandler: BaseWebNativeHandler,
+    HTMLAppCapabilityRevocationHandling, HTMLAppSessionScopedHandling {
+    public static let action = "captureScreenshot"
+    /// Longest side choices a page may pass; 0 keeps the snapshot's pixels.
+    public static let maxDimensionChoices: Set<Int> = [0, 1280, 1920, 2560]
+    public static let defaultFormat = WebImageFormat.webp
+
+    /// Formats this build can encode. WebP only when libwebp is linked.
+    public static func availableFormats() -> [String] {
+        var formats = [WebImageFormat.webp, .jpeg, .png].filter { format in
+            format == .webp ? WebPEncoding.isAvailable : WebImageTranscoder.isEncodingSupported(format)
+        }
+        if formats.isEmpty { formats = [.png] }
+        return formats.map(\.rawValue)
+    }
+
+    /// Host-supplied annotation step. Receives the downsampled snapshot and
+    /// must call back exactly once with the edited image, or `nil` when the
+    /// user cancels. `nil` (the default) skips editing even when the page
+    /// asked for it.
+    public var annotationEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)?
+
+    // Injectable seams for tests.
+    var store: WebBlobStore = .shared
+    var snapshot: ((WKWebView, CGSize, @escaping (Result<UIImage, Error>) -> Void) -> Void)?
+    var scale: () -> CGFloat = { UIScreen.main.scale }
+    var encode: ((CGImage, WebImageFormat, Double) throws -> Data) = defaultEncode
+
+    private let lock = NSLock()
+    private var scopeAppID: String?
+    private let workQueue = DispatchQueue(label: "com.webbridgekit.media.capture", qos: .userInitiated)
+
+    private var appID: String {
+        lock.lock(); defer { lock.unlock() }
+        return scopeAppID ?? "unmanaged"
+    }
+
+    // MARK: - Session
+
+    public func htmlAppSessionDidChange(appID: String?) {
+        lock.lock(); scopeAppID = appID; lock.unlock()
+    }
+
+    public func htmlAppSessionDidEnd(appID: String?) {
+        lock.lock(); scopeAppID = nil; lock.unlock()
+    }
+
+    public func htmlAppCapabilityDidRevoke() {}
+
+    // MARK: - Request
+
+    public struct Request: Equatable {
+        public let edit: Bool
+        public let format: WebImageFormat
+        public let quality: Double
+        public let maxDimension: Int
+        public var lossless: Bool { format == .png || (format == .webp && quality >= 1.0) }
+    }
+
+    /// Validates the JSON-shaped parameters; numbers may arrive as Int or Double.
+    public static func parse(_ params: [String: Any]) -> Result<Request, WebMediaPickError> {
+        var problems: [String] = []
+        var edit = true
+        if let raw = params["edit"] as? NSNumber { edit = raw.boolValue } else if params["edit"] != nil { problems.append("edit") }
+
+        var format = WebImageFormat.webp
+        if let raw = params["format"] as? String {
+            // HEIC has no receiver among chat uploaders and no lossless story
+            // here, so it is not offered for captures.
+            switch raw.lowercased() {
+            case "webp": format = .webp
+            case "jpeg", "jpg": format = .jpeg
+            case "png": format = .png
+            default: problems.append("format")
+            }
+        } else if params["format"] != nil { problems.append("format") }
+
+        let quality = (params["quality"] as? NSNumber)?.doubleValue ?? 1.0
+        if !(0...1).contains(quality) { problems.append("quality") }
+        if format == .png, let given = params["quality"], quality < 1.0 { problems.append("quality") }
+
+        let maxDimension = (params["maxDimension"] as? NSNumber)?.intValue ?? 0
+        if !maxDimensionChoices.contains(maxDimension) { problems.append("maxDimension") }
+        guard problems.isEmpty else { return .failure(.invalidParams(problems)) }
+        return .success(Request(edit: edit, format: format, quality: quality, maxDimension: maxDimension))
+    }
+
+    /// Pixel size to ask WebKit for: the view's points times the screen scale,
+    /// capped so the longest side never exceeds `maxDimension` when it is set.
+    public static func snapshotPixelSize(viewSize: CGSize, scale: CGFloat, maxDimension: Int) -> CGSize {
+        guard viewSize.width > 0, viewSize.height > 0 else { return .zero }
+        var width = viewSize.width * scale
+        var height = viewSize.height * scale
+        if maxDimension > 0 {
+            let longest = max(width, height)
+            if longest > CGFloat(maxDimension) {
+                let factor = CGFloat(maxDimension) / longest
+                width = (width * factor).rounded(.down)
+                height = (height * factor).rounded(.down)
+            }
+        }
+        return CGSize(width: max(1, width), height: max(1, height))
+    }
+
+    // MARK: - WebNativeAPI
+
+    public override func handle(body: [String: Any], completion: @escaping (Any) -> Void) {
+        let params = body["params"] as? [String: Any] ?? body
+        switch Self.parse(params) {
+        case .failure(let error):
+            completion(error.response)
+        case .success(let request):
+            start(request, completion: completion)
+        }
+    }
+
+    private func start(_ request: Request, completion: @escaping (Any) -> Void) {
+        if request.format == .webp, !WebPEncoding.isAvailable {
+            completion(WebMediaPickError.encodeUnsupported("webp").response)
+            return
+        }
+        runOnMainThread {
+            guard let webView = self.webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
+                completion(WebMediaPickError.sourceUnavailable.response)
+                return
+            }
+            let appID = self.appID
+            let taskID = UUID().uuidString
+            let pixels = Self.snapshotPixelSize(
+                viewSize: webView.bounds.size, scale: self.scale(), maxDimension: request.maxDimension
+            )
+            let takeSnapshot = self.snapshot ?? Self.takeSnapshot
+            takeSnapshot(webView, pixels) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .failure:
+                    completion(WebMediaPickError.decodeFailed.response)
+                case .success(let image):
+                    self.finish(image: image, request: request, appID: appID, taskID: taskID, completion: completion)
+                }
+            }
+        }
+    }
+
+    private func finish(
+        image: UIImage, request: Request, appID: String, taskID: String,
+        completion: @escaping (Any) -> Void
+    ) {
+        let edit = request.edit
+        let encode = self.encode
+        let store = self.store
+        let continueWith: (UIImage?) -> Void = { [weak self] edited in
+            guard let self else { return }
+            guard let edited else {
+                completion(["status": "cancelled"])
+                return
+            }
+            self.workQueue.async {
+                do {
+                    guard let cgImage = edited.cgImage else { throw WebMediaPickError.decodeFailed }
+                    let data = try encode(cgImage, request.format, request.quality)
+                    let blob = try store.stage(
+                        appID: appID, taskID: taskID, data: data,
+                        fileExtension: request.format.fileExtension, mimeType: request.format.mimeType
+                    )
+                    let payload: [String: Any] = [
+                        "id": blob.id,
+                        "url": store.url(for: blob).absoluteString,
+                        "name": "screenshot.\(request.format.fileExtension)",
+                        "mime": blob.mimeType,
+                        "size": blob.size,
+                        "width": cgImage.width,
+                        "height": cgImage.height,
+                        "format": request.format.rawValue,
+                        "lossless": request.lossless,
+                        "expiresAt": Int64(blob.expiresAt.timeIntervalSince1970 * 1000)
+                    ]
+                    DispatchQueue.main.async { completion(payload) }
+                } catch let error as WebMediaPickError {
+                    DispatchQueue.main.async { completion(error.response) }
+                } catch {
+                    DispatchQueue.main.async { completion(WebMediaPickError.io(error.localizedDescription).response) }
+                }
+            }
+        }
+
+        runOnMainThread {
+            if edit, let editor = self.annotationEditor {
+                editor(image, continueWith)
+            } else {
+                continueWith(image)
+            }
+        }
+    }
+
+    // MARK: - Snapshot
+
+    private static func takeSnapshot(
+        _ webView: WKWebView, _ pixels: CGSize, completion: @escaping (Result<UIImage, Error>) -> Void
+    ) {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = webView.bounds
+        configuration.snapshotWidth = NSNumber(value: Double(pixels.width))
+        configuration.afterScreenUpdates = true
+        webView.takeSnapshot(with: configuration) { image, error in
+            if let image { completion(.success(image)) } else { completion(.failure(error ?? WebMediaPickError.decodeFailed)) }
+        }
+    }
+
+    private static func defaultEncode(_ image: CGImage, _ format: WebImageFormat, _ quality: Double) throws -> Data {
+        if format == .webp { return try WebPEncoding.encode(image, options: .init(quality: quality)) }
+        var options = WebImageTranscodeOptions.default
+        options = WebImageTranscodeOptions(
+            quality: quality, maxDimension: 0, format: format, stripLocation: true, keepExif: false
+        )
+        return try WebImageTranscoder.transcode(image: UIImage(cgImage: image), options: options).data
+    }
+}

@@ -468,6 +468,14 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                 info["formats"] = WebVideoFormat.allCases.map(\.rawValue)
                 info["presets"] = WebVideoTranscodeOptions.Preset.allCases.map(\.rawValue)
             }
+            if action == WebCaptureHandler.action {
+                info["protocol"] = "1"
+                // `webp` is listed only when the host adopted the encoder.
+                info["formats"] = WebCaptureHandler.availableFormats()
+                info["maxDimensionChoices"] = WebCaptureHandler.maxDimensionChoices.sorted()
+                info["defaultFormat"] = WebCaptureHandler.defaultFormat.rawValue
+                info["annotates"] = true
+            }
             actions[action] = info
         }
         return ["schemaVersion": "1", "actions": actions]
@@ -910,6 +918,8 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         handlerFactories["pickImage"] = { WebMediaPickerHandler() }
         // 选视频 + 端侧导出压缩，结果以 wbk-blob:// 临时 URL 回传
         handlerFactories["pickVideo"] = { WebVideoPickerHandler() }
+        // 截取当前网页（WebKit 进程内渲染），可选宿主标注，结果以 wbk-blob:// 回传
+        handlerFactories["captureScreenshot"] = { WebCaptureHandler() }
 
         // 视频流
         handlerFactories["videoStream"] = { WebVideoHandler() }

@@ -26,7 +26,9 @@ public protocol HTMLAppSessionScopedHandling: AnyObject {
 public enum HTMLAppBridgeCapabilityPolicy {
     /// Capability-backed actions outside the V2 controlled set. `getCapabilities`
     /// reports them so pages can detect support without user-agent sniffing.
-    public static let mediaActions: [String] = ["photo", "camera", "file", "pickImage", "pickVideo"]
+    public static let mediaActions: [String] = [
+        "photo", "camera", "file", "pickImage", "pickVideo", "captureScreenshot"
+    ]
 
     public static func controlledAction(for action: String) -> HTMLAppControlledAction? {
         switch action {
@@ -63,6 +65,11 @@ public enum HTMLAppBridgeCapabilityPolicy {
             return parameters(in: body)["source"] as? String == "camera" ? .camera : .photoLibrary
         case "pickVideo":
             return .photoLibrary
+        // A screenshot hands the page a picture of itself: the same grant the
+        // branded panel already gives "export a file to this page". No iOS
+        // system permission is involved, and the user can revoke it.
+        case "captureScreenshot":
+            return .fileExport
         case "scan": return .scan
         case "sensors": return .motion
         case "share": return .share

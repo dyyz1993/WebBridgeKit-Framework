@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'WebBridgeKit'
-  s.version          = '1.4.7'
+  s.version          = '1.5.0'
   s.summary          = 'Reusable iOS Native-Enhanced PWA Runtime SDK (Bridge, Cache, Message, AI, Theme, Skills).'
   s.description      = <<-DESC
     WebBridgeKit provides a unified JS-to-Native Bridge (41 handlers), 3-tier offline/manifest cache engine,
@@ -34,4 +34,20 @@ Pod::Spec.new do |s|
   s.dependency 'SwiftSoup', '~> 2.6'
   s.dependency 'RealmSwift', '~> 10.42'
   s.dependency 'ZIPFoundation', '~> 0.9'
+
+  # Screenshot capture with on-device WebP encoding. Adopted explicitly so
+  # hosts that do not need it do not link libwebp (~400 KB):
+  #
+  #   pod 'WebBridgeKit/Capture'
+  #
+  # libwebp is a C library without a module map, so the Podfile must expose
+  # it as a module for Swift (the same line Realm and Firebase ask for):
+  #
+  #   pod 'libwebp', '~> 1.6', :modular_headers => true
+  #
+  # Without the subspec the framework still builds; `captureScreenshot`
+  # then offers only JPEG and PNG.
+  s.subspec 'Capture' do |capture|
+    capture.dependency 'libwebp/webp', '~> 1.6'
+  end
 end
