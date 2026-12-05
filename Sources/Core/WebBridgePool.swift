@@ -133,6 +133,8 @@ public class WebBridgePool {
     /// - Parameter bridge: 要回收的 Bridge 实例
     public func recycleBridge(_ bridge: WebJavaScriptBridge) {
         bridge.endManagedHTMLAppSession()
+        // 宿主对某个页面的担保只属于刚才那个容器；复用的 Bridge 不继承它。
+        bridge.isHostOwnedDocument = nil
         lock.lock()
         // 只保留一个预热实例
         if warmBridge == nil {

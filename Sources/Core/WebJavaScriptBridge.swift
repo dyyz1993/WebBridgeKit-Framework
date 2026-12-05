@@ -22,6 +22,13 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
     private weak var webView: WKWebView?
     private var userGestureRecognizer: WBKUserGestureRecognizer?
     var userGestureValidationOverride: (() -> Bool)?
+    /// Host vouching for a page the host ships itself and loads over HTTPS
+    /// (for example an in-app SDK lab). Such a page has no gateway-registered
+    /// signed manifest. When this returns `true` for the *current* document,
+    /// the declaration gate is satisfied by the host instead; the gesture
+    /// gate, the host action allowlist and every grant-based consent flow
+    /// stay exactly as they are. `nil` keeps the default behavior.
+    public var isHostOwnedDocument: ((URL) -> Bool)?
     private(set) var managedAppID: String?
     private var managedDocumentURL: URL?
     private(set) var managedLaunchPageURL: URL?
@@ -496,6 +503,10 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
             )))
             return
         }
+        // 宿主自有页面（例如 App 内的 SDK 体验室）：没有网关签名的清单，由宿主
+        // 为「当前文档」担保，等价于清单里的动作声明。只跳过声明这一道检查：
+        // 手势门、宿主动作白名单、授权类动作的授权面板都原样保留。
+        let vouchedByHost = isHostOwnedDocument?(documentURL) ?? false
 
         // V2 actions are signed declarations and foreground gestures. Low
         // impact actions do not create reusable privacy grants; grant-based
@@ -514,9 +525,10 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                 )))
                 return
             }
-            guard let registeredAppID = managedAppID,
-                  trustRegistry.manifest(for: registeredAppID)?
-                      .declaration(for: controlledAction, origin: origin) != nil else {
+            let declaredByManifest = managedAppID
+                .flatMap { trustRegistry.manifest(for: $0) }?
+                .declaration(for: controlledAction, origin: origin) != nil
+            guard declaredByManifest || vouchedByHost else {
                 completion(.denied(Self.authorizationError(
                     capability: capability,
                     status: .denied,
