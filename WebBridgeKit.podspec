@@ -36,7 +36,7 @@ Pod::Spec.new do |s|
   s.dependency 'ZIPFoundation', '~> 0.9'
 
   # Screenshot capture with on-device WebP encoding. Adopted explicitly so
-  # hosts that do not need it do not link libwebp (~400 KB):
+  # hosts that do not need it do not link libwebp (+347 KB arm64 Release, ~144 KB compressed):
   #
   #   pod 'WebBridgeKit/Capture'
   #

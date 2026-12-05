@@ -89,4 +89,4 @@ const result = await BarkBridge.call('captureScreenshot', {
 - 能力归类：`captureScreenshot` → `fileExport`，走和其他受保护能力完全相同的授权链（品牌面板 → 账本 → 可撤销）。它**不是**「声明即用」的动作：即便 manifest 声明了 `fileExport`，第一次使用仍会弹授权面板。
 - 宿主通过 `WebBridgeHostCapabilityPolicy.nativeActionAllowlist` 放行 `captureScreenshot`。
 - 标注编辑器由宿主提供：`(handler as? WebCaptureHandler)?.annotationEditor = { image, finish in … }`。`finish(nil)` 表示用户取消。不设置时 `edit` 参数被忽略，直接返回截图。
-- WebP 编码：Podfile 里 `pod 'WebBridgeKit/Capture'` 且 `pod 'libwebp', '~> 1.6', :modular_headers => true`（libwebp 没有 module map，Swift 需要 module）。不接入时 `formats` 只有 `jpeg`、`png`。
+- WebP 编码：Podfile 里 `pod 'WebBridgeKit/Capture'` 且 `pod 'libwebp', '~> 1.6', :modular_headers => true`（libwebp 没有 module map，Swift 需要 module）。不接入时 `formats` 只有 `jpeg`、`png`。包体增量实测（arm64 真机、Release、dead-strip）：只链接编码器 +347 KB，压缩下载约 +144 KB；解码走系统 ImageIO，不额外链接 libwebp 的解码器。
