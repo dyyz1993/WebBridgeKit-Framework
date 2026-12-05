@@ -299,7 +299,7 @@ jobs:
 
             # The PR check reads one report per scheme, written from the
             # last attempt's ✓ / ✗ lines.
-            python3 tools/ci-test-summary.py junit "$OUTPUT_LOG" "$SCHEME" > "build/test-results-${SCHEME}.xml"
+            python3 tools/ci-test-summary.py junit "$OUTPUT_LOG" "$SCHEME" "$RESULT_BUNDLE" > "build/test-results-${SCHEME}.xml"
             GROUP_TESTS=$((GROUP_TESTS + TEST_COUNT))
 
             if $SCHEME_OK; then

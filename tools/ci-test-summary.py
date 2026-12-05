@@ -4,12 +4,13 @@
 Xcode 27 no longer prints "Test Case '…'" lines, so xcpretty's JUnit report
 comes out empty. Counts come from the xcresult (`xcresulttool get
 test-results summary`), else from the unique ✓ / ✗ cases of the raw log
-(both XCTest and Swift Testing print them; the XCTest-only "Executed N
-tests" line undercounts), else from that "Executed" line. The JUnit report
-is written from the same ✓ / ✗ lines.
+(Swift Testing prints them; XCTest cases do not appear there on Xcode 27),
+else from the final "Executed N tests" line. The JUnit report is written
+from the xcresult's test tree (`xcresulttool get test-results tests`), with
+the ✓ / ✗ lines as the fallback.
 
   summary <xcodebuild.log> [xcresult]   -> "<tests> <failures> <skipped> <source>"
-  junit   <xcodebuild.log> <suite>      -> JUnit XML, one <testcase> per ✓ / ✗ case
+  junit   <xcodebuild.log> <suite> [xcresult] -> JUnit XML, one <testcase> per case
   junit-total <junit.xml>               -> "<tests> <failures> <errors>"
 """
 from __future__ import annotations
@@ -46,15 +47,56 @@ def from_cases(lines: list[str]) -> tuple[int, int, int] | None:
 
 
 def from_log(lines: list[str]) -> tuple[int, int, int]:
-    """The XCTest-only "Executed N tests" summary; undercounts Swift Testing."""
+    """The last "Executed N tests" line: the XCTest total (per-suite lines
+    precede it; Swift Testing cases are not included)."""
     tests = failures = skipped = 0
     for line in lines:
         match = SUMMARY_LINE.search(line)
         if match:
-            tests += int(match.group(1))
-            skipped += int(match.group(2) or 0)
-            failures += int(match.group(3))
+            tests, skipped, failures = int(match.group(1)), int(match.group(2) or 0), int(match.group(3))
     return tests, failures, skipped
+
+
+def xcresult_tool(path: str, kind: str) -> dict | None:
+    try:
+        result = subprocess.run(
+            ["xcrun", "xcresulttool", "get", "test-results", kind, "--path", path],
+            capture_output=True, text=True, timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def cases_from_xcresult(path: str | None) -> list[tuple[str, str, str, str | None]] | None:
+    """(name, classname, seconds, failure message | None) per Test Case node."""
+    data = xcresult_tool(path, "tests") if path and Path(path).is_dir() else None
+    if not data:
+        return None
+    cases: list[tuple[str, str, str, str | None]] = []
+
+    def visit(node: dict) -> None:
+        if node.get("nodeType") == "Test Case":
+            identifier = node.get("nodeIdentifier") or node.get("name") or "test"
+            classname, _, name = identifier.rpartition("/")
+            failure = "; ".join(
+                child.get("name", "") for child in node.get("children", [])
+                if child.get("nodeType") == "Failure Message"
+            ) or None
+            seconds = node.get("durationInSeconds")
+            cases.append((name.rstrip("()"), classname or "Tests", f"{seconds:.3f}" if isinstance(seconds, (int, float)) else "0", failure))
+            return
+        for child in node.get("children", []):
+            visit(child)
+
+    for node in data.get("testNodes", []):
+        visit(node)
+    return cases
 
 
 def from_xcresult(path: str | None) -> tuple[int, int, int] | None:
@@ -79,9 +121,25 @@ def from_xcresult(path: str | None) -> tuple[int, int, int] | None:
     return total, int(data.get("failedTests", 0)), int(data.get("skippedTests", 0))
 
 
-def junit(lines: list[str], suite: str) -> str:
+def junit(lines: list[str], suite: str, xcresult: str | None = None) -> str:
+    from_result = cases_from_xcresult(xcresult)
+    if from_result is not None:
+        failures = sum(1 for case in from_result if case[3] is not None)
+        out = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            f'<testsuite name="{escape(suite)}" tests="{len(from_result)}" failures="{failures}">',
+        ]
+        for name, classname, seconds, failure in from_result:
+            if failure is None:
+                out.append(f'<testcase name="{escape(name)}" classname="{escape(classname)}" time="{seconds}"/>')
+            else:
+                out.append(
+                    f'<testcase name="{escape(name)}" classname="{escape(classname)}" time="{seconds}">'
+                    f'<failure message="{escape(failure)}"/></testcase>'
+                )
+        out.append("</testsuite>")
+        return "\n".join(out) + "\n"
     cases: dict[str, list[str | None]] = {}
-    order: list[str] = []
     for line in lines:
         passed = PASSED_CASE.match(line)
         if passed:
@@ -93,7 +151,10 @@ def junit(lines: list[str], suite: str) -> str:
             entry = cases.setdefault(name, ["0", None])
             entry[1] = message if entry[1] is None else f"{entry[1]}; {message}"
     if not cases:
-        tests, failures, skipped = from_log(lines)
+        counted = from_xcresult(xcresult)
+        if counted is None:
+            counted = from_log(lines)
+        tests, failures, skipped = counted
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<testsuite name="{escape(suite)}" tests="{tests}" failures="{failures}" skipped="{skipped}"/>\n'
@@ -140,8 +201,13 @@ def main(argv: list[str]) -> int:
         tests, failures, skipped = counted
         print(f"{tests} {failures} {skipped} {source}")
         return 0
-    if len(argv) == 4 and argv[1] == "junit":
-        sys.stdout.write(junit(log_lines(argv[2]), argv[3]))
+    if len(argv) in (4, 5) and argv[1] == "junit":
+        suite = argv[3]
+        try:
+            sys.stdout.write(junit(log_lines(argv[2]), suite, argv[4] if len(argv) == 5 else None))
+        except Exception as error:  # a report must never be what fails the job
+            print(f"::warning::ci-test-summary junit failed: {error}", file=sys.stderr)
+            sys.stdout.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="{escape(suite)}" tests="0" failures="0"/>\n')
         return 0
     if len(argv) == 3 and argv[1] == "junit-total":
         print("%d %d %d" % junit_total(argv[2]))
