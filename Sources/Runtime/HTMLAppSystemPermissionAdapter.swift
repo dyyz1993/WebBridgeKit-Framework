@@ -11,7 +11,6 @@ import AVFoundation
 import CoreBluetooth
 import CoreLocation
 import Foundation
-import Photos
 import UserNotifications
 
 public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationProviding {
@@ -37,14 +36,19 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
 
     // MARK: - HTMLAppNativeAuthorizationProviding
 
+    /// `.photoLibrary` deliberately never reaches PhotoKit. Media picking on
+    /// the Store surface goes through PHPicker, which runs out of process and
+    /// needs no photo-library permission, and a host without
+    /// `NSPhotoLibraryUsageDescription` (Drel's Store build strips it on
+    /// purpose) is killed by TCC the moment PhotoKit is asked for access. The
+    /// legacy `photo` action requests PhotoKit itself and only works in builds
+    /// that carry the usage description.
     public func authorizationStatus(for capability: HTMLAppCapability) -> HTMLAppCapabilityResult.Status {
         switch capability {
         case .camera, .scan:
             return Self.map(AVCaptureDevice.authorizationStatus(for: .video))
         case .microphone:
             return Self.map(AVCaptureDevice.authorizationStatus(for: .audio))
-        case .photoLibrary:
-            return Self.map(PHPhotoLibrary.authorizationStatus(for: .readWrite))
         case .location:
             return Self.map(CLLocationManager().authorizationStatus)
         case .notification:
@@ -66,6 +70,8 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
             @unknown default:
                 return .notDetermined
             }
+        case .photoLibrary:
+            return .granted
         case .biometrics, .contacts, .deviceControl, .displayStatus, .motion,
              .clipboard, .fileExport, .fileImport, .homeScreen, .share:
             // No iOS system authorization gate ahead of the branded panel.
@@ -82,10 +88,6 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
             requestAV(.video, completion: completion)
         case .microphone:
             requestAV(.audio, completion: completion)
-        case .photoLibrary:
-            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] status in
-                self?.completeOnMain(Self.map(status), completion)
-            }
         case .location:
             requestLocation(completion)
         case .notification:
@@ -96,6 +98,8 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
             }
         case .bluetooth:
             requestBluetooth(completion)
+        case .photoLibrary:
+            completion(.granted)
         case .biometrics, .contacts, .deviceControl, .displayStatus, .motion,
              .clipboard, .fileExport, .fileImport, .homeScreen, .share:
             completion(.granted)
@@ -232,16 +236,6 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
     private static func map(_ status: AVAuthorizationStatus) -> HTMLAppCapabilityResult.Status {
         switch status {
         case .authorized: return .granted
-        case .notDetermined: return .notDetermined
-        case .denied: return .denied
-        case .restricted: return .restricted
-        @unknown default: return .notDetermined
-        }
-    }
-
-    private static func map(_ status: PHAuthorizationStatus) -> HTMLAppCapabilityResult.Status {
-        switch status {
-        case .authorized, .limited: return .granted
         case .notDetermined: return .notDetermined
         case .denied: return .denied
         case .restricted: return .restricted
