@@ -61,7 +61,8 @@ public class WebPhotoHandler: BaseWebNativeHandler {
                 return
             }
 
-            var configuration = PHPickerConfiguration(photoLibrary: .shared())
+            // No `photoLibrary:` argument: see WebMediaPickerHandler.presentLibrary.
+            var configuration = PHPickerConfiguration()
             configuration.selectionLimit = multiple ? limit : 1
             configuration.filter = .images
 

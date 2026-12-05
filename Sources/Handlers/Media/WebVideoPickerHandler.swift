@@ -93,7 +93,8 @@ public final class WebVideoPickerHandler: BaseWebNativeHandler,
     }
 
     private func presentLibrary(_ task: VideoPickTask) {
-        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        // No `photoLibrary:` argument: see WebMediaPickerHandler.presentLibrary.
+        var configuration = PHPickerConfiguration()
         configuration.selectionLimit = 1
         configuration.filter = .videos
         configuration.preferredAssetRepresentationMode = .current
