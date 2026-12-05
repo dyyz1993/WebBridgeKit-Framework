@@ -115,7 +115,7 @@ jobs:
     name: Unit Tests (${{ matrix.group.name }})
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 30
+    timeout-minutes: 45
     needs: build
     strategy:
       fail-fast: false
@@ -172,65 +172,59 @@ jobs:
           SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version 2>/dev/null | cut -d. -f1 || echo "18")
           echo "SDK major version: $SDK_VER"
 
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
+          # Candidate runtimes: the available iOS runtimes that share the SDK's
+          # major version first (newest first), then every other available iOS
+          # runtime newest-first. Which one can actually host an iPhone 16 Pro
+          # is decided by `simctl create` below, not by the version number:
+          # on this runner two 27.2 builds are installed and one of them
+          # answers "Incompatible device" for this device type.
+          CANDIDATES=$(xcrun simctl list runtimes -j | python3 -c "
           import json, sys
-          data = json.load(sys.stdin)
-          runtimes = data.get('runtimes', [])
-          ios = [rt for rt in runtimes if 'iOS' in rt.get('identifier', '') and rt.get('isAvailable')]
-          if ios:
-              sdk_ver = '${SDK_VER}'
-              preferred = [rt for rt in ios if rt.get('version', '').startswith(sdk_ver + '.')]
-              if preferred:
-                  preferred.sort(key=lambda r: tuple(int(x) for x in r.get('version', '0').split('.')), reverse=True)
-                  print(preferred[0]['identifier'])
-              else:
-                  ios.sort(key=lambda r: tuple(int(x) for x in r.get('version', '0').split('.')), reverse=True)
-                  for rt in ios:
-                      v = rt.get('version', '')
-                      major = int(v.split('.')[0]) if v else 99
-                      if major <= int(sdk_ver):
-                          print(rt['identifier'])
-                          break
-                  else:
-                      print(ios[0]['identifier'])
-          else:
-              print('', file=sys.stderr)
-              sys.exit(1)
-          " 2>/dev/null || echo "")
+          sdk_major = sys.argv[1]
+          def version_key(runtime):
+              return tuple(int(part) for part in runtime.get('version', '0').split('.') if part.isdigit())
+          runtimes = [runtime for runtime in json.load(sys.stdin).get('runtimes', [])
+                      if runtime.get('isAvailable') and 'iOS' in runtime.get('identifier', '')]
+          matching = sorted((runtime for runtime in runtimes if runtime.get('version', '').startswith(sdk_major + '.')), key=version_key, reverse=True)
+          others = sorted((runtime for runtime in runtimes if not runtime.get('version', '').startswith(sdk_major + '.')), key=version_key, reverse=True)
+          for runtime in matching + others:
+              print(runtime['identifier'])
+          " "$SDK_VER")
 
-          if [ -z "$RUNTIME" ]; then
-            echo "::warning::JSON parse failed, trying runtime identifier fallback"
-            for ver in "${SDK_VER}-2" "${SDK_VER}-1" "${SDK_VER}-0" "18-2" "18-1" "18-0" "17-5" "17-4" "17-0"; do
-              for sep in "-" "_"; do
-                candidate="com.apple.CoreSimulator.SimRuntime.iOS${sep}${ver}"
-                if xcrun simctl list runtimes | grep -qF "$candidate"; then
-                  RUNTIME="$candidate"
-                  break 2
-                fi
-              done
-            done
+          if [ -z "$CANDIDATES" ]; then
+            echo "::error::No available iOS simulator runtime on this runner; unit tests cannot run."
+            exit 1
           fi
 
-          if [ -z "$RUNTIME" ]; then
-            echo "::warning::No iOS runtime found"
-            echo "use_simulator=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          DEVICE_ID=""
+          DEVICE_RUNTIME=""
+          for RUNTIME in $CANDIDATES; do
+            echo "Trying runtime: $RUNTIME"
+            # `simctl create` prints its failure text on stdout and exits non-zero;
+            # only an identifier that is a UDID present in the device list counts.
+            OUTPUT="$(xcrun simctl create "CI-Unit-${{ matrix.group.name }}" "iPhone 16 Pro" "$RUNTIME" 2>&1 || true)"
+            CANDIDATE_ID="$(printf '%s\n' "$OUTPUT" | grep -E -o '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' || true)"
+            if [ -n "$CANDIDATE_ID" ] && xcrun simctl list devices -j | grep -qF "\"$CANDIDATE_ID\""; then
+              DEVICE_ID="$CANDIDATE_ID"
+              DEVICE_RUNTIME="$RUNTIME"
+              break
+            fi
+            # A create that answered with a UDID we cannot find left a device behind.
+            [ -n "$CANDIDATE_ID" ] && xcrun simctl delete "$CANDIDATE_ID" 2>/dev/null || true
+            echo "  runtime $RUNTIME cannot host an iPhone 16 Pro: $OUTPUT"
+          done
 
-          echo "Using runtime: $RUNTIME"
-          # TODO: Add "iPhone SE (3rd generation)" to matrix for compact layout testing (320pt)
-          DEVICE_ID=$(xcrun simctl create "CI-Unit-${{ matrix.group.name }}" "iPhone 16 Pro" "$RUNTIME" || echo "")
           if [ -z "$DEVICE_ID" ]; then
-            echo "::warning::Failed to create simulator"
-            echo "use_simulator=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::No available iOS runtime on this runner can create an iPhone 16 Pro simulator (tried: $(echo "$CANDIDATES" | tr '\n' ' ')). Unit tests cannot run, so this job fails instead of reporting a vacuous success."
+            exit 1
           fi
 
+          echo "Using runtime: $DEVICE_RUNTIME"
           xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
           xcrun simctl bootstatus "$DEVICE_ID" -b 2>/dev/null || true
           echo "device_id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
           echo "use_simulator=true" >> "$GITHUB_OUTPUT"
-          echo "Simulator ready: $DEVICE_ID (runtime: $RUNTIME)"
+          echo "Simulator ready: $DEVICE_ID (runtime: $DEVICE_RUNTIME)"
 
       - name: Run All Schemes in Group
         if: steps.sim.outputs.use_simulator == 'true'
@@ -243,6 +237,7 @@ jobs:
           DESTINATION="platform=iOS Simulator,id=${{ steps.sim.outputs.device_id }}"
           PASSED=""
           FAILED=""
+          GROUP_TESTS=0
 
           # shellcheck disable=SC2086
           for SCHEME in $SCHEMES; do
@@ -254,9 +249,17 @@ jobs:
             ATTEMPT=1
             MAX_ATTEMPTS=2
             SCHEME_OK=false
+            TEST_COUNT=0
+            FAILURE_COUNT=0
+            OUTPUT_LOG=""
+            RESULT_BUNDLE=""
 
             while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
               echo "  Attempt $ATTEMPT/$MAX_ATTEMPTS for $SCHEME"
+              # A bundle per attempt: reusing the path makes the retry fail
+              # with exit 64 before it runs anything.
+              RESULT_BUNDLE="build/TestResults-${SCHEME}-attempt${ATTEMPT}.xcresult"
+              OUTPUT_LOG="build/test-output-${SCHEME}-attempt${ATTEMPT}.log"
 
               set +e
               xcodebuild test \
@@ -264,16 +267,25 @@ jobs:
                 -scheme "$SCHEME" \
                 -sdk iphonesimulator \
                 -destination "$DESTINATION" \
-                -resultBundlePath "build/TestResults-${SCHEME}.xcresult" \
+                -resultBundlePath "$RESULT_BUNDLE" \
                 -enableCodeCoverage YES \
+                -test-timeouts-enabled YES \
+                -default-test-execution-time-allowance 120 \
+                -maximum-test-execution-time-allowance 600 \
                 CODE_SIGN_IDENTITY="" \
                 CODE_SIGNING_REQUIRED=NO \
                 CODE_SIGNING_ALLOWED=NO \
-                2>&1 | tee "build/test-output-${SCHEME}.log" | xcpretty --color --report junit --output "build/test-results-${SCHEME}.xml" || true
+                2>&1 | tee "$OUTPUT_LOG" | xcpretty --color
               TEST_EXIT=${PIPESTATUS[0]}
               set -e
 
-              if [ "$TEST_EXIT" -eq 0 ] && [ -f "build/test-results-${SCHEME}.xml" ]; then
+              # xcodebuild's own exit status AND a result that really holds
+              # tests. xcpretty's JUnit report is empty on Xcode 27 (it no
+              # longer prints "Test Case" lines), so the counts come from the
+              # xcresult, else from the ✓ / ✗ cases of the raw log.
+              read -r TEST_COUNT FAILURE_COUNT SKIPPED_COUNT TEST_SOURCE <<< "$(python3 tools/ci-test-summary.py summary "$OUTPUT_LOG" "$RESULT_BUNDLE")"
+              echo "  attempt $ATTEMPT: xcodebuild exit $TEST_EXIT, $TEST_COUNT tests ($SKIPPED_COUNT skipped), $FAILURE_COUNT failures, counted from $TEST_SOURCE"
+              if [ "$TEST_EXIT" -eq 0 ] && [ "$TEST_COUNT" -gt 0 ] && [ "$FAILURE_COUNT" -eq 0 ]; then
                 SCHEME_OK=true
                 break
               fi
@@ -285,11 +297,16 @@ jobs:
               fi
             done
 
+            # The PR check reads one report per scheme, written from the
+            # last attempt's ✓ / ✗ lines.
+            python3 tools/ci-test-summary.py junit "$OUTPUT_LOG" "$SCHEME" "$RESULT_BUNDLE" > "build/test-results-${SCHEME}.xml"
+            GROUP_TESTS=$((GROUP_TESTS + TEST_COUNT))
+
             if $SCHEME_OK; then
-              echo "  ✅ $SCHEME passed"
+              echo "  ✅ $SCHEME passed ($TEST_COUNT tests)"
               PASSED="$PASSED $SCHEME"
             else
-              echo "  ❌ $SCHEME failed after $MAX_ATTEMPTS attempts"
+              echo "  ❌ $SCHEME failed after $MAX_ATTEMPTS attempts ($TEST_COUNT tests, $FAILURE_COUNT failures)"
               FAILED="$FAILED $SCHEME"
             fi
           done
@@ -300,28 +317,32 @@ jobs:
           echo "========================================="
           echo "  ✅ Passed: $PASSED"
           echo "  ❌ Failed: $FAILED"
+          echo "  🧪 Executed: $GROUP_TESTS tests"
 
-          # Merge all JUnit XMLs for reporting
+          # Merge the per-scheme reports for the PR check.
           echo '<?xml version="1.0" encoding="UTF-8"?><testsuites>' > "build/test-results.xml"
           for SCHEME in $SCHEMES; do
             if [ -f "build/test-results-${SCHEME}.xml" ]; then
-              # Extract <testsuite> content
-              sed -n '/<testsuite/,/<\/testsuite>/p' "build/test-results-${SCHEME}.xml" >> "build/test-results.xml" 2>/dev/null || true
+              sed -n '/<testsuite /,/<\/testsuite>/p' "build/test-results-${SCHEME}.xml" >> "build/test-results.xml" 2>/dev/null || true
             fi
           done
           echo '</testsuites>' >> "build/test-results.xml"
+
+          if [ "$GROUP_TESTS" -eq 0 ]; then
+            echo "::error::Unit Tests (${{ matrix.group.name }}) executed zero tests; a green run with no cases is a failure."
+            exit 1
+          fi
 
           if [ -n "$FAILED" ]; then
             echo "::error::Failed schemes in ${{ matrix.group.name }}:$FAILED"
             exit 1
           fi
 
-      - name: Skip (no simulator)
+      - name: Fail (no simulator)
         if: steps.sim.outputs.use_simulator != 'true'
         run: |
-          echo "::warning::No simulator — skipping ${{ matrix.group.name }}"
-          mkdir -p build/test-results
-          echo '<?xml version="1.0" encoding="UTF-8"?><testsuites><testsuite name="${{ matrix.group.name }}" tests="1" failures="0"><testcase name="skipped" classname="${{ matrix.group.name }}"/></testsuite></testsuites>' > build/test-results.xml
+          echo "::error::Unit Tests (${{ matrix.group.name }}) did not run: the simulator step reported no usable device."
+          exit 1
 
       - name: Publish Coverage Report
         if: always() && success()
