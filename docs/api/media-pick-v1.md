@@ -21,7 +21,7 @@ const pick = caps.data?.actions?.pickImage
 // }
 ```
 
-`pickImage` 复用既有能力：`source: 'library'` → `photoLibrary`，`source: 'camera'` → `camera`。manifest 的 `capabilities` 必须包含对应能力，否则直接拒绝（规则同其他受保护能力）。授权流程（面板 / 系统层 / 撤销）与 `photo` / `camera` 一致。
+`pickImage` 复用既有能力：`source: 'library'` → `photoLibrary`，`source: 'camera'` → `camera`。manifest 的 `capabilities` 必须包含对应能力，否则直接拒绝（规则同其他受保护能力）。授权流程：先弹 Drel 授权面板；`source: 'library'` 之后**没有系统层**——`photoLibrary` 在系统授权适配器里直接视为已授权（PHPicker 进程外运行，不需要相册权限，宿主也不得向 PhotoKit 请求），`source: 'camera'` 之后还有 iOS 相机权限；撤销与其它能力一致。
 
 ## 调用
 
@@ -78,7 +78,7 @@ Promise 会 `reject(new Error(name))`，并附带 `error.code` 与 `error.payloa
 
 ## 实现要点（宿主侧）
 
-- 相册：`PHPickerConfiguration()`（`.images` / `.current`）不请求照片权限；不得传 `photoLibrary: .shared()`——那会触发 PhotoKit 的 TCC 授权检查，不带 `NSPhotoLibraryUsageDescription` 的宿主（Drel Store 包）会被系统直接杀掉（1.5.2 修复）。`loadFileRepresentation` 的临时文件在回调返回前拷到任务临时目录。
+- 相册：`PHPickerConfiguration()`（`.images` / `.current`）不请求照片权限；不得传 `photoLibrary: .shared()`——那会触发 PhotoKit 的 TCC 授权检查，不带 `NSPhotoLibraryUsageDescription` 的宿主（Drel Store 包）会被系统直接杀掉（1.5.2 修复）；宿主侧的系统授权适配器同样不得对 `photoLibrary` 调用 `PHPhotoLibrary.requestAuthorization` / `authorizationStatus`——带提示的授权请求会在用户点「允许一次」后触发同样的 TCC 终止（1.5.3 修复）。`loadFileRepresentation` 的临时文件在回调返回前拷到任务临时目录。
 - 降采样：`CGImageSourceCreateThumbnailAtIndex` + `kCGImageSourceThumbnailMaxPixelSize`，48 MP HEIC 只解码到目标尺寸；`kCGImageSourceThumbnailWithTransform` 烘焙方向。
 - 编码：`CGImageDestination`，HEIC/WebP 以 `CGImageDestinationCopyTypeIdentifiers()` 运行时探测。
 - 回传：`WebBlobStore`（`Library/Caches/WebBridgeKit/blobs/<app-hash>/<task>/<token>.<ext>`，TTL 10 min，总配额 512 MiB）+ `wbk-blob://` scheme handler（1 MiB 分块、支持 `Range`、`Access-Control-Allow-Origin: *`、拒绝主框架导航）。
