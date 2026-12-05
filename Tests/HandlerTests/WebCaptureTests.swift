@@ -202,6 +202,25 @@ final class WebCaptureDeliveryTests: XCTestCase {
     }
 
     @MainActor
+    func testStaticEditorAppliesToHandlersWithoutAnInstanceOverride() {
+        let handler = makeHandler()
+        handler.snapshot = { _, _, done in done(.success(UIImage(cgImage: self.flatImage()))) }
+        let previous = WebCaptureHandler.annotationEditor
+        defer { WebCaptureHandler.annotationEditor = previous }
+        var calls = 0
+        WebCaptureHandler.annotationEditor = { _, finish in calls += 1; finish(nil) }
+
+        let expectation = expectation(description: "cancelled through the static editor")
+        handler.handle(body: ["params": ["edit": true]]) { response in
+            XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+        XCTAssertEqual(calls, 1, "the host-level editor must serve handlers that set no override")
+        XCTAssertEqual(store.count, 0)
+    }
+
+    @MainActor
     func testCancelReturnsStatusWithoutStagingABlob() {
         let handler = makeHandler()
         handler.snapshot = { _, _, done in done(.success(UIImage(cgImage: self.flatImage()))) }
