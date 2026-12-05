@@ -117,7 +117,10 @@ public final class WebMediaPickerHandler: BaseWebNativeHandler,
     }
 
     private func presentLibrary(_ task: PickTask) {
-        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        // No `photoLibrary:` argument on purpose. Passing `PHPhotoLibrary.shared()`
+        // makes the picker touch PhotoKit, and TCC kills a host that ships without
+        // NSPhotoLibraryUsageDescription (Drel's Store build) on first use.
+        var configuration = PHPickerConfiguration()
         configuration.selectionLimit = task.request.maxCount
         configuration.filter = .images
         configuration.preferredAssetRepresentationMode = .current

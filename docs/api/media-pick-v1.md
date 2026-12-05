@@ -78,7 +78,7 @@ Promise 会 `reject(new Error(name))`，并附带 `error.code` 与 `error.payloa
 
 ## 实现要点（宿主侧）
 
-- 相册：`PHPickerConfiguration(.images, .current)` 不请求照片权限；`loadFileRepresentation` 的临时文件在回调返回前拷到任务临时目录。
+- 相册：`PHPickerConfiguration()`（`.images` / `.current`）不请求照片权限；不得传 `photoLibrary: .shared()`——那会触发 PhotoKit 的 TCC 授权检查，不带 `NSPhotoLibraryUsageDescription` 的宿主（Drel Store 包）会被系统直接杀掉（1.5.2 修复）。`loadFileRepresentation` 的临时文件在回调返回前拷到任务临时目录。
 - 降采样：`CGImageSourceCreateThumbnailAtIndex` + `kCGImageSourceThumbnailMaxPixelSize`，48 MP HEIC 只解码到目标尺寸；`kCGImageSourceThumbnailWithTransform` 烘焙方向。
 - 编码：`CGImageDestination`，HEIC/WebP 以 `CGImageDestinationCopyTypeIdentifiers()` 运行时探测。
 - 回传：`WebBlobStore`（`Library/Caches/WebBridgeKit/blobs/<app-hash>/<task>/<token>.<ext>`，TTL 10 min，总配额 512 MiB）+ `wbk-blob://` scheme handler（1 MiB 分块、支持 `Range`、`Access-Control-Allow-Origin: *`、拒绝主框架导航）。
