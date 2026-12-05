@@ -115,7 +115,7 @@ jobs:
     name: Unit Tests (${{ matrix.group.name }})
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 30
+    timeout-minutes: 45
     needs: build
     strategy:
       fail-fast: false
@@ -237,6 +237,7 @@ jobs:
           DESTINATION="platform=iOS Simulator,id=${{ steps.sim.outputs.device_id }}"
           PASSED=""
           FAILED=""
+          GROUP_TESTS=0
 
           # shellcheck disable=SC2086
           for SCHEME in $SCHEMES; do
@@ -248,9 +249,17 @@ jobs:
             ATTEMPT=1
             MAX_ATTEMPTS=2
             SCHEME_OK=false
+            TEST_COUNT=0
+            FAILURE_COUNT=0
+            OUTPUT_LOG=""
+            RESULT_BUNDLE=""
 
             while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
               echo "  Attempt $ATTEMPT/$MAX_ATTEMPTS for $SCHEME"
+              # A bundle per attempt: reusing the path makes the retry fail
+              # with exit 64 before it runs anything.
+              RESULT_BUNDLE="build/TestResults-${SCHEME}-attempt${ATTEMPT}.xcresult"
+              OUTPUT_LOG="build/test-output-${SCHEME}-attempt${ATTEMPT}.log"
 
               set +e
               xcodebuild test \
@@ -258,24 +267,28 @@ jobs:
                 -scheme "$SCHEME" \
                 -sdk iphonesimulator \
                 -destination "$DESTINATION" \
-                -resultBundlePath "build/TestResults-${SCHEME}.xcresult" \
+                -resultBundlePath "$RESULT_BUNDLE" \
                 -enableCodeCoverage YES \
+                -test-timeouts-enabled YES \
+                -default-test-execution-time-allowance 120 \
+                -maximum-test-execution-time-allowance 600 \
                 CODE_SIGN_IDENTITY="" \
                 CODE_SIGNING_REQUIRED=NO \
                 CODE_SIGNING_ALLOWED=NO \
-                2>&1 | tee "build/test-output-${SCHEME}.log" | xcpretty --color --report junit --output "build/test-results-${SCHEME}.xml"
+                2>&1 | tee "$OUTPUT_LOG" | xcpretty --color
               TEST_EXIT=${PIPESTATUS[0]}
               set -e
 
-              # xcodebuild's own exit status AND a report with at least one
-              # executed case: a destination that never ran a test used to
-              # pass on the mere existence of an empty report.
-              read -r TEST_COUNT FAILURE_COUNT ERROR_COUNT <<< "$(python3 tools/ci-junit-summary.py "build/test-results-${SCHEME}.xml")"
-              if [ "$TEST_EXIT" -eq 0 ] && [ "$TEST_COUNT" -gt 0 ] && [ "$FAILURE_COUNT" -eq 0 ] && [ "$ERROR_COUNT" -eq 0 ]; then
+              # xcodebuild's own exit status AND a result that really holds
+              # tests. xcpretty's JUnit report is empty on Xcode 27 (it no
+              # longer prints "Test Case" lines), so the counts come from the
+              # xcresult, else from the ✓ / ✗ cases of the raw log.
+              read -r TEST_COUNT FAILURE_COUNT SKIPPED_COUNT TEST_SOURCE <<< "$(python3 tools/ci-test-summary.py summary "$OUTPUT_LOG" "$RESULT_BUNDLE")"
+              echo "  attempt $ATTEMPT: xcodebuild exit $TEST_EXIT, $TEST_COUNT tests ($SKIPPED_COUNT skipped), $FAILURE_COUNT failures, counted from $TEST_SOURCE"
+              if [ "$TEST_EXIT" -eq 0 ] && [ "$TEST_COUNT" -gt 0 ] && [ "$FAILURE_COUNT" -eq 0 ]; then
                 SCHEME_OK=true
                 break
               fi
-              echo "  attempt $ATTEMPT: xcodebuild exit $TEST_EXIT, $TEST_COUNT tests, $FAILURE_COUNT failures, $ERROR_COUNT errors"
 
               ATTEMPT=$((ATTEMPT + 1))
               if [ $ATTEMPT -le $MAX_ATTEMPTS ]; then
@@ -284,11 +297,16 @@ jobs:
               fi
             done
 
+            # The PR check reads one report per scheme, written from the
+            # last attempt's ✓ / ✗ lines.
+            python3 tools/ci-test-summary.py junit "$OUTPUT_LOG" "$SCHEME" > "build/test-results-${SCHEME}.xml"
+            GROUP_TESTS=$((GROUP_TESTS + TEST_COUNT))
+
             if $SCHEME_OK; then
               echo "  ✅ $SCHEME passed ($TEST_COUNT tests)"
               PASSED="$PASSED $SCHEME"
             else
-              echo "  ❌ $SCHEME failed after $MAX_ATTEMPTS attempts"
+              echo "  ❌ $SCHEME failed after $MAX_ATTEMPTS attempts ($TEST_COUNT tests, $FAILURE_COUNT failures)"
               FAILED="$FAILED $SCHEME"
             fi
           done
@@ -299,19 +317,17 @@ jobs:
           echo "========================================="
           echo "  ✅ Passed: $PASSED"
           echo "  ❌ Failed: $FAILED"
+          echo "  🧪 Executed: $GROUP_TESTS tests"
 
-          # Merge all JUnit XMLs for reporting
+          # Merge the per-scheme reports for the PR check.
           echo '<?xml version="1.0" encoding="UTF-8"?><testsuites>' > "build/test-results.xml"
           for SCHEME in $SCHEMES; do
             if [ -f "build/test-results-${SCHEME}.xml" ]; then
-              # Extract <testsuite> content
-              sed -n '/<testsuite/,/<\/testsuite>/p' "build/test-results-${SCHEME}.xml" >> "build/test-results.xml" 2>/dev/null || true
+              sed -n '/<testsuite /,/<\/testsuite>/p' "build/test-results-${SCHEME}.xml" >> "build/test-results.xml" 2>/dev/null || true
             fi
           done
           echo '</testsuites>' >> "build/test-results.xml"
 
-          read -r GROUP_TESTS GROUP_FAILURES GROUP_ERRORS <<< "$(python3 tools/ci-junit-summary.py build/test-results.xml)"
-          echo "  🧪 Executed: $GROUP_TESTS tests, $GROUP_FAILURES failures, $GROUP_ERRORS errors"
           if [ "$GROUP_TESTS" -eq 0 ]; then
             echo "::error::Unit Tests (${{ matrix.group.name }}) executed zero tests; a green run with no cases is a failure."
             exit 1
