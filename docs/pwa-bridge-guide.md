@@ -155,6 +155,10 @@ for (const file of result.data.files) {
 
 纯 HTML 在 WKWebView 里处理视频压缩内存和电量都不合适；`pickVideo` 在原生层完成相册选视频、MP4/H.264 导出、可选帧率限制和时长裁剪，结果以短期 `wbk-blob://` URL 返回。完整契约见 [docs/api/media-pick-video-v1.md](api/media-pick-video-v1.md)。
 
+### 4.3 截取当前网页 + 标注 + 压缩（`captureScreenshot`）
+
+「截图反馈」入口：页面在一次点击后拿到当前网页的图片，可先进宿主的标注界面（框选、文字、双指缩放），压缩在原生侧完成，结果以短期 `wbk-blob://` URL 返回，不走 base64。默认 WebP 无损（iPhone 13 的 UI 截图约 71 KB，PNG 的 1/4），可指定 `jpeg` / `png`。能力复用 `fileExport` 授权，不涉及 iOS 系统权限。完整契约见 [docs/api/capture-screenshot-v1.md](api/capture-screenshot-v1.md)。
+
 ## 5. 授权数据与撤销
 
 - 存储：本机 `UserDefaults`（key `com.webbridgekit.html-app-runtime.permission-grants`）

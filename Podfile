@@ -18,6 +18,9 @@ def framework_pods
   pod 'SwiftSoup', '~> 2.6'
   pod 'RealmSwift', '~> 10.42'
   pod 'ZIPFoundation', '~> 0.9'
+  # WebP encoding for `captureScreenshot`. libwebp ships no module map, so it
+  # is exposed as a module for Swift (`import libwebp`).
+  pod 'libwebp/webp', '~> 1.6', :modular_headers => true
 end
 
 target 'WebBridgeKit' do

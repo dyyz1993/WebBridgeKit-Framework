@@ -165,6 +165,9 @@ public enum WebImageTranscoder {
     }
 
     public static func isEncodingSupported(_ format: WebImageFormat) -> Bool {
+        // ImageIO cannot write WebP on iOS; the encoder linked with the
+        // `Capture` subspec can.
+        if format == .webp { return WebPEncoding.isAvailable }
         guard let identifier = format.utType?.identifier else { return false }
         let writers = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
         return writers.contains(identifier)

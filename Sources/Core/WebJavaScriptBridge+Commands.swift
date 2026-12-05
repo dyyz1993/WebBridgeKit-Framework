@@ -23,6 +23,7 @@ extension WebJavaScriptBridge {
         "camera",
         "pickImage",
         "pickVideo",
+        "captureScreenshot",
         "videoStream",
         "speech",
         "audioLevel",
