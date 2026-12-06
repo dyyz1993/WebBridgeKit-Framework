@@ -49,6 +49,7 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
 
     // Injectable seams for tests.
     var store: WebBlobStore = .shared
+    /// Stands in for `takeSnapshot`; the size it is handed is in points.
     var snapshot: ((WKWebView, CGSize, @escaping (Result<UIImage, Error>) -> Void) -> Void)?
     var scale: () -> CGFloat = { UIScreen.main.scale }
     var encode: ((CGImage, WebImageFormat, Double) throws -> Data) = defaultEncode
@@ -112,21 +113,32 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         return .success(Request(edit: edit, format: format, quality: quality, maxDimension: maxDimension))
     }
 
-    /// Pixel size to ask WebKit for: the view's points times the screen scale,
-    /// capped so the longest side never exceeds `maxDimension` when it is set.
-    public static func snapshotPixelSize(viewSize: CGSize, scale: CGFloat, maxDimension: Int) -> CGSize {
+    /// Point size to ask WebKit for.
+    ///
+    /// `WKSnapshotConfiguration.snapshotWidth` is in points and WebKit renders
+    /// the snapshot at the view's backing scale. Handing it the view's points
+    /// already multiplied by the scale came back scaled twice: nine times the
+    /// area on a 3× screen (a 393×600pt panel produced 3537×5400). So the
+    /// view's own points go in, and the native snapshot is `viewSize × scale`
+    /// pixels. With `maxDimension` (pixels) the points shrink so the longest
+    /// side comes out at or under it.
+    public static func snapshotPointSize(viewSize: CGSize, scale: CGFloat, maxDimension: Int) -> CGSize {
         guard viewSize.width > 0, viewSize.height > 0 else { return .zero }
-        var width = viewSize.width * scale
-        var height = viewSize.height * scale
-        if maxDimension > 0 {
-            let longest = max(width, height)
-            if longest > CGFloat(maxDimension) {
-                let factor = CGFloat(maxDimension) / longest
-                width = (width * factor).rounded(.down)
-                height = (height * factor).rounded(.down)
-            }
-        }
-        return CGSize(width: max(1, width), height: max(1, height))
+        let backingScale = scale > 0 ? scale : 1
+        let longestPixels = max(viewSize.width, viewSize.height) * backingScale
+        guard maxDimension > 0, longestPixels > CGFloat(maxDimension) else { return viewSize }
+        // Whole pixels first, then back to points: the snapshot is these
+        // points times the scale, so the cap still holds after WebKit rounds.
+        let width = cappedPixels(viewSize.width * backingScale, longestPixels: longestPixels, cap: maxDimension) / backingScale
+        let height = cappedPixels(viewSize.height * backingScale, longestPixels: longestPixels, cap: maxDimension) / backingScale
+        return CGSize(width: width, height: height)
+    }
+
+    /// `nativePixels` scaled so the longest side is exactly `cap`. The
+    /// epsilon keeps an exact result from losing a pixel to rounding
+    /// (1704 × 1280 / 1704 is 1279.9999999999998 in binary).
+    private static func cappedPixels(_ nativePixels: CGFloat, longestPixels: CGFloat, cap: Int) -> CGFloat {
+        max(1, (nativePixels * CGFloat(cap) / longestPixels + 0.000001).rounded(.down))
     }
 
     // MARK: - WebNativeAPI
@@ -153,11 +165,11 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
             }
             let appID = self.appID
             let taskID = UUID().uuidString
-            let pixels = Self.snapshotPixelSize(
+            let pointSize = Self.snapshotPointSize(
                 viewSize: webView.bounds.size, scale: self.scale(), maxDimension: request.maxDimension
             )
             let takeSnapshot = self.snapshot ?? Self.takeSnapshot
-            takeSnapshot(webView, pixels) { [weak self] result in
+            takeSnapshot(webView, pointSize) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .failure:
@@ -222,12 +234,13 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
 
     // MARK: - Snapshot
 
-    private static func takeSnapshot(
-        _ webView: WKWebView, _ pixels: CGSize, completion: @escaping (Result<UIImage, Error>) -> Void
+    /// `pointSize` is in view points; WebKit renders it at the backing scale.
+    static func takeSnapshot(
+        _ webView: WKWebView, _ pointSize: CGSize, completion: @escaping (Result<UIImage, Error>) -> Void
     ) {
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
-        configuration.snapshotWidth = NSNumber(value: Double(pixels.width))
+        configuration.snapshotWidth = NSNumber(value: Double(pointSize.width))
         configuration.afterScreenUpdates = true
         webView.takeSnapshot(with: configuration) { image, error in
             if let image { completion(.success(image)) } else { completion(.failure(error ?? WebMediaPickError.decodeFailed)) }

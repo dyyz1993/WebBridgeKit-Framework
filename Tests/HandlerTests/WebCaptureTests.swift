@@ -53,23 +53,79 @@ final class WebCaptureParameterTests: XCTestCase {
         XCTAssertEqual(Set(invalidFields(["format": "png", "quality": 0.8])), ["quality"])
     }
 
-    func testSnapshotPixelSizeUsesScreenScaleAndCapsTheLongestSide() {
-        let view = CGSize(width: 393, height: 852)
-        let native = WebCaptureHandler.snapshotPixelSize(viewSize: view, scale: 3, maxDimension: 0)
-        XCTAssertEqual(native, CGSize(width: 1179, height: 2556))
+    // MARK: - Snapshot size
+    //
+    // `WKSnapshotConfiguration.snapshotWidth` is in points and WebKit renders
+    // them at the backing scale. Handing it points already multiplied by the
+    // scale came back scaled twice: a 393×600pt panel produced 3537×5400.
 
-        let capped = WebCaptureHandler.snapshotPixelSize(viewSize: view, scale: 3, maxDimension: 1920)
-        XCTAssertEqual(capped.height, 1920)
-        XCTAssertEqual(capped.width, 885, "aspect ratio is kept")
-
-        let landscape = CGSize(width: 852, height: 393)
-        let cappedLandscape = WebCaptureHandler.snapshotPixelSize(viewSize: landscape, scale: 2, maxDimension: 1280)
-        XCTAssertEqual(cappedLandscape.width, 1280)
-        XCTAssertEqual(cappedLandscape.height, 590)
+    /// The picture WebKit returns for a request in points.
+    private func pixels(_ points: CGSize, _ scale: CGFloat) -> CGSize {
+        CGSize(width: (points.width * scale).rounded(), height: (points.height * scale).rounded())
     }
 
-    func testSnapshotPixelSizeRefusesEmptyViews() {
-        XCTAssertEqual(WebCaptureHandler.snapshotPixelSize(viewSize: .zero, scale: 3, maxDimension: 0), .zero)
+    func testSnapshotPointSizeIsTheViewsOwnPointsSoWebKitAppliesTheScaleOnce() {
+        // The 80% panel and the lab card, both measured on a 3× simulator.
+        let panel = CGSize(width: 393, height: 600)
+        let panelPoints = WebCaptureHandler.snapshotPointSize(viewSize: panel, scale: 3, maxDimension: 0)
+        XCTAssertEqual(panelPoints, panel)
+        XCTAssertEqual(pixels(panelPoints, 3), CGSize(width: 1179, height: 1800), "not 3537×5400")
+
+        let card = CGSize(width: 329, height: 200)
+        let cardPoints = WebCaptureHandler.snapshotPointSize(viewSize: card, scale: 3, maxDimension: 0)
+        XCTAssertEqual(cardPoints, card)
+        XCTAssertEqual(pixels(cardPoints, 3), CGSize(width: 987, height: 600), "not 2961×1800")
+
+        // The full screen, which is what the docs' example numbers describe.
+        XCTAssertEqual(pixels(WebCaptureHandler.snapshotPointSize(viewSize: CGSize(width: 393, height: 852), scale: 3, maxDimension: 0), 3),
+                       CGSize(width: 1179, height: 2556))
+    }
+
+    func testSnapshotPointSizeLeavesAViewSmallerThanTheCapAlone() {
+        // 393×852pt at 3× is 1179×2556: already inside 2560, so 2560 changes nothing.
+        let view = CGSize(width: 393, height: 852)
+        XCTAssertEqual(WebCaptureHandler.snapshotPointSize(viewSize: view, scale: 3, maxDimension: 2560), view)
+    }
+
+    func testSnapshotPointSizeShrinksToTheCapInWholePixels() {
+        let view = CGSize(width: 393, height: 852)
+        let capped = WebCaptureHandler.snapshotPointSize(viewSize: view, scale: 3, maxDimension: 1920)
+        XCTAssertEqual(pixels(capped, 3), CGSize(width: 885, height: 1920), "aspect ratio is kept")
+        XCTAssertEqual(capped, CGSize(width: 295, height: 640), "whole pixels, expressed in points")
+
+        let landscape = CGSize(width: 852, height: 393)
+        let cappedLandscape = WebCaptureHandler.snapshotPointSize(viewSize: landscape, scale: 2, maxDimension: 1280)
+        XCTAssertEqual(pixels(cappedLandscape, 2), CGSize(width: 1280, height: 590))
+    }
+
+    func testSnapshotPointSizeNeverLetsTheLongestSideExceedTheCap() {
+        let views = [
+            CGSize(width: 393, height: 600), CGSize(width: 329, height: 200),
+            CGSize(width: 1024, height: 768), CGSize(width: 768, height: 1024),
+            CGSize(width: 414, height: 896)
+        ]
+        for scale in [2.0, 3.0] {
+            for cap in [1280, 1920, 2560] {
+                for view in views {
+                    let points = WebCaptureHandler.snapshotPointSize(viewSize: view, scale: scale, maxDimension: cap)
+                    let picture = pixels(points, scale)
+                    let context = "\(view) at \(scale)× capped at \(cap) → \(points)pt = \(picture)px"
+                    XCTAssertLessThanOrEqual(max(picture.width, picture.height), CGFloat(cap), context)
+                    if max(view.width, view.height) * scale <= CGFloat(cap) {
+                        XCTAssertEqual(points, view, "already inside the cap: \(context)")
+                    } else {
+                        XCTAssertEqual(max(picture.width, picture.height), CGFloat(cap), "the cap is used in full: \(context)")
+                        let short = min(picture.width, picture.height)
+                        let exact = min(view.width, view.height) * scale * CGFloat(cap) / (max(view.width, view.height) * scale)
+                        XCTAssertEqual(short, exact, accuracy: 1, "aspect ratio kept to a pixel: \(context)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testSnapshotPointSizeRefusesEmptyViews() {
+        XCTAssertEqual(WebCaptureHandler.snapshotPointSize(viewSize: .zero, scale: 3, maxDimension: 0), .zero)
     }
 
     func testCapabilityPolicyMapsCaptureToFileExportWithoutSystemPermission() {
@@ -93,6 +149,24 @@ final class WebCaptureDeliveryTests: XCTestCase {
     private var directory: URL!
     private var store: WebBlobStore!
     private var retainedView: WKWebView?
+
+    private final class SnapshotDocument: NSObject, WKNavigationDelegate {
+        let finished = XCTestExpectation(description: "document loaded")
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            finished.fulfill()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            XCTFail("document failed to load: \(error.localizedDescription)")
+            finished.fulfill()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisional navigation: WKNavigation!, withError error: Error) {
+            XCTFail("document failed to load: \(error.localizedDescription)")
+            finished.fulfill()
+        }
+    }
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory
@@ -125,14 +199,102 @@ final class WebCaptureDeliveryTests: XCTestCase {
     /// The handler snapshots `webView`; tests substitute the snapshot itself
     /// but the handler still requires a sized view to exist.
     @MainActor
-    private func makeHandler() -> WebCaptureHandler {
+    private func makeHandler(frame: CGRect = CGRect(x: 0, y: 0, width: 393, height: 852)) -> WebCaptureHandler {
         let handler = WebCaptureHandler()
         handler.store = store
         // `webView` is weak, so the fixture keeps the view alive for the test.
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let view = WKWebView(frame: frame)
         handler.webView = view
         retainedView = view
         return handler
+    }
+
+    /// Calls the handler with `params`, and records the size it asked the
+    /// snapshot for.
+    @MainActor
+    private func capture(_ handler: WebCaptureHandler, _ params: [String: Any]) -> (requested: CGSize?, payload: [String: Any]) {
+        var requested: CGSize?
+        handler.snapshot = { _, size, done in
+            requested = size
+            done(.success(UIImage(cgImage: self.flatImage())))
+        }
+        let answered = expectation(description: "capture answered")
+        var payload: [String: Any] = [:]
+        handler.handle(body: ["params": params]) { response in
+            payload = (response as? [String: Any]) ?? [:]
+            answered.fulfill()
+        }
+        wait(for: [answered], timeout: 5)
+        return (requested, payload)
+    }
+
+    /// The lab card is a 329×200pt view that does not fill the screen. The
+    /// snapshot is asked for those points; at 3× WebKit returns 987×600
+    /// pixels, not 2961×1800.
+    @MainActor
+    func testTheSnapshotIsAskedForPointsOnAViewThatIsNotFullScreen() {
+        let handler = makeHandler(frame: CGRect(x: 0, y: 0, width: 329, height: 200))
+        handler.scale = { 3 }
+
+        let result = capture(handler, ["edit": false, "format": "png"])
+
+        XCTAssertEqual(result.requested, CGSize(width: 329, height: 200))
+        XCTAssertEqual(result.payload["width"] as? Int, 8, "the receipt reports the picture's own pixels")
+        XCTAssertEqual(result.payload["height"] as? Int, 8)
+    }
+
+    /// `maxDimension` is a pixel cap on a 393×852pt view: 1920 pixels is
+    /// 640pt at 3×, asked for before the snapshot rather than resized after.
+    @MainActor
+    func testTheCapIsConvertedToPointsBeforeTheSnapshot() {
+        let handler = makeHandler()
+        handler.scale = { 3 }
+
+        let result = capture(handler, ["edit": false, "format": "png", "maxDimension": 1920])
+
+        XCTAssertEqual(result.requested, CGSize(width: 295, height: 640))
+        XCTAssertEqual((result.requested?.width ?? 0) * 3, 885, accuracy: 0.001)
+        XCTAssertEqual((result.requested?.height ?? 0) * 3, 1920, accuracy: 0.001)
+
+        // A cap the native size already fits changes nothing.
+        let roomy = makeHandler()
+        roomy.scale = { 3 }
+        XCTAssertEqual(capture(roomy, ["edit": false, "format": "png", "maxDimension": 2560]).requested,
+                       CGSize(width: 393, height: 852))
+    }
+
+    /// The premise of the fix, read off WebKit itself rather than assumed:
+    /// `snapshotWidth` is in points and the image comes back at the view's
+    /// backing scale — 120pt is 360 pixels on a 3× screen, not 1080.
+    @MainActor
+    func testWebKitRendersTheRequestedPointsAtTheBackingScale() throws {
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 120, height: 60))
+        let document = SnapshotDocument()
+        view.navigationDelegate = document
+        view.loadHTMLString("<!doctype html><body style='margin:0;background:#f60'>lab</body>", baseURL: nil)
+        wait(for: [document.finished], timeout: 15)
+        let backingScale = view.traitCollection.displayScale
+        try XCTSkipUnless(backingScale > 1, "needs a Retina simulator to tell points from pixels; the view reports \(backingScale)")
+
+        let taken = expectation(description: "snapshot taken")
+        var snapshot: Result<UIImage, Error>?
+        WebCaptureHandler.takeSnapshot(view, CGSize(width: 120, height: 60)) { result in
+            snapshot = result
+            taken.fulfill()
+        }
+        wait(for: [taken], timeout: 20)
+        let image: UIImage
+        switch snapshot {
+        case .success(let takenImage): image = takenImage
+        case .failure(let error): throw XCTSkip("WebKit took no snapshot in this test host: \(error)")
+        case nil: XCTFail("WebKit never answered"); return
+        }
+
+        let width = try XCTUnwrap(image.cgImage?.width)
+        let height = try XCTUnwrap(image.cgImage?.height)
+        XCTAssertEqual(width, 120 * Int(backingScale))
+        XCTAssertEqual(height, 60 * Int(backingScale))
+        XCTAssertNotEqual(width, 120 * Int(backingScale) * Int(backingScale))
     }
 
     private func decodedPixels(_ data: Data) throws -> (width: Int, height: Int, pixels: [UInt8]) {
