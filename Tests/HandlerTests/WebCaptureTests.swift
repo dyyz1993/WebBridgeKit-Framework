@@ -457,4 +457,67 @@ final class WebCaptureDeliveryTests: XCTestCase {
         wait(for: [expectation], timeout: 5)
         XCTAssertEqual(snapshotCalls, 0)
     }
+    // MARK: - Scope
+
+    private func invalidScopeFields(_ params: [String: Any]) -> [String] {
+        if case .failure(.invalidParams(let fields)) = WebCaptureHandler.parse(params) { return fields }
+        return []
+    }
+
+    func testScopeDefaultsToThePageAndAcceptsBothValues() throws {
+        switch WebCaptureHandler.parse([:]) {
+        case .success(let request): XCTAssertEqual(request.scope, .page)
+        default: XCTFail("unexpected failure")
+        }
+        switch WebCaptureHandler.parse(["scope": "screen"]) {
+        case .success(let request): XCTAssertEqual(request.scope, .screen)
+        default: XCTFail("unexpected failure")
+        }
+        switch WebCaptureHandler.parse(["scope": "SCREEN"]) {
+        case .success(let request): XCTAssertEqual(request.scope, .screen)
+        default: XCTFail("unexpected failure")
+        }
+        XCTAssertEqual(Set(invalidScopeFields(["scope": "galaxy"])), ["scope"])
+    }
+
+    /// `scope: "screen"` must not touch the calling web view at all: the
+    /// rendered app screen is the whole picture.
+    @MainActor
+    func testScreenScopeUsesTheDeviceFrameAndSkipsTheSnapshot() {
+        let handler = makeHandler()
+        var snapshotCalls = 0
+        handler.snapshot = { _, _, done in snapshotCalls += 1; done(.success(UIImage(cgImage: self.flatImage()))) }
+        handler.screenCapture = { done in done(.success(UIImage(cgImage: self.flatImage(width: 12, height: 6)))) }
+        handler.annotationEditor = { _, finish in finish(nil) }
+
+        let expectation = expectation(description: "delivered")
+        handler.handle(body: ["params": ["scope": "screen", "edit": false, "format": "png"]]) { response in
+            let payload = response as? [String: Any]
+            XCTAssertEqual(payload?["width"] as? Int, 12)
+            XCTAssertEqual(payload?["height"] as? Int, 6)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+        XCTAssertEqual(snapshotCalls, 0, "a screen capture never snapshots the calling web view")
+        XCTAssertEqual(store.count, 1)
+    }
+
+    private struct Declined: Error {}
+
+    /// When the screen render fails, the page gets the source-unavailable
+    /// error instead of a wrong picture.
+    @MainActor
+    func testScreenScopeReportsSourceUnavailableWhenEverythingFails() {
+        let handler = makeHandler()
+        handler.screenCapture = { done in done(.failure(Declined())) }
+
+        let expectation = expectation(description: "unavailable")
+        handler.handle(body: ["params": ["scope": "screen", "edit": false]]) { response in
+            XCTAssertEqual((response as? [String: Any])?["error"] as? String, "SOURCE_UNAVAILABLE")
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+        XCTAssertEqual(store.count, 0)
+    }
+
 }
