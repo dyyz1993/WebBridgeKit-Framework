@@ -13,7 +13,7 @@ final class LucideCatalogTests: XCTestCase {
         "volume-2", "hand", "zap", "share-2", "square-pen", "clipboard",
         "layout-grid", "app-window", "info", "list-checks", "send", "bell",
         "clock", "circle-check", "arrow-right", "link", "external-link",
-        "archive", "scan-line", "image", "camera"
+        "archive", "scan-line", "image", "camera", "bluetooth"
     ]
 
     func testEverySDKLabIconResolvesToAVectorAsset() {
@@ -35,5 +35,13 @@ final class LucideCatalogTests: XCTestCase {
         // Known-bad for the two tests above: an id that is not in the
         // catalog must be nil, otherwise the guard cannot fail.
         XCTAssertNil(UIImage(lucideId: "definitely-not-a-lucide-icon"))
+    }
+
+    func testBluetoothIsItsOwnGlyph() throws {
+        // The bluetooth interface used to borrow `wifi` because the catalog
+        // had no bluetooth glyph (Drel `SDKLabCatalog.icons`).
+        let bluetooth = try XCTUnwrap(UIImage(lucideId: "bluetooth"))
+        let wifi = try XCTUnwrap(UIImage(lucideId: "wifi"))
+        XCTAssertNotEqual(bluetooth.pngData(), wifi.pngData())
     }
 }
