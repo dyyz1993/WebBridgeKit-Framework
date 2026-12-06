@@ -25,6 +25,20 @@ final class WebBridgePoolTests: XCTestCase {
     /// A host-owned page that builds its own configuration still needs the
     /// `window.BarkBridge` object: Drel 180 opened a lab example in a host
     /// panel and the page read no bridge.
+    /// `bridgeUserScript` must not reach back through `WebBridgePool.shared`:
+    /// `setupWarmConfiguration` runs inside that init, so the first version
+    /// re-entered the `dispatch_once` and trapped on every launch (Drel 181).
+    /// A fresh process cannot be simulated in-process, so the guard asserts
+    /// the structural property instead: the factory reads only the static
+    /// script text, which the pool's own warm-up uses as well.
+    func testBridgeUserScriptDoesNotReenterThePoolSingleton() {
+        XCTAssertEqual(WebBridgePool.bridgeUserScript.source, WebBridgePool.bridgeScriptSource)
+        // The script text is reachable before anything touches `shared`:
+        // reading it must not create the pool (the warm-up would otherwise
+        // be observable through `acquireConfiguration` being ready).
+        XCTAssertTrue(WebBridgePool.bridgeScriptSource.contains("window.BarkBridge = {"))
+    }
+
     func testBridgeUserScriptDefinesCallNativeAtDocumentStart() {
         let script = WebBridgePool.bridgeUserScript
         XCTAssertEqual(script.injectionTime, .atDocumentStart)

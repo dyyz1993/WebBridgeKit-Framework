@@ -180,15 +180,18 @@ public class WebBridgePool {
     /// Drel 180 a lab example opened in a host panel read no bridge.
     public static var bridgeUserScript: WKUserScript {
         WKUserScript(
-            source: WebBridgePool.shared.getBridgeScript(),
+            source: bridgeScriptSource,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
     }
 
-    /// 获取 Bridge 脚本
-    private func getBridgeScript() -> String {
-        return """
+    /// The script text. A `static let` on purpose: `setupWarmConfiguration`
+    /// runs inside `shared`'s `init`, so a factory that reached back through
+    /// `WebBridgePool.shared` re-entered the `dispatch_once` and the Swift
+    /// runtime trapped (SIGTRAP) on every launch of Drel 181 — the app killed
+    /// itself three seconds in, before a test host could connect.
+    static let bridgeScriptSource: String = """
         window.BarkBridge = {
             callNative: function(action, params) {
                 console.log('[SEND] [Bark] callNative:', action, params);
@@ -246,5 +249,4 @@ public class WebBridgePool {
         };
         console.log('[OK] [Bark] BarkBridge initialized');
         """
-    }
 }
