@@ -25,9 +25,13 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
     /// Host vouching for a page the host ships itself and loads over HTTPS
     /// (for example an in-app SDK lab). Such a page has no gateway-registered
     /// signed manifest. When this returns `true` for the *current* document,
-    /// the declaration gate is satisfied by the host instead; the gesture
-    /// gate, the host action allowlist and every grant-based consent flow
-    /// stay exactly as they are. `nil` keeps the default behavior.
+    /// the declaration gate is satisfied by the host instead, and a
+    /// grant-based action no longer shows the consent panel or writes the
+    /// permission ledger: the host vouches for the page, so the panel would
+    /// only be the host asking the user about the host. The gesture gate, the
+    /// host action allowlist and the iOS system permission (a capability the
+    /// user denied in Settings still stops with the settings prompt) stay
+    /// exactly as they are. `nil` keeps the default behavior.
     public var isHostOwnedDocument: ((URL) -> Bool)?
     private(set) var managedAppID: String?
     private var managedDocumentURL: URL?
@@ -409,16 +413,28 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         let manifest = managedAppID.flatMap { trustRegistry.manifest(for: $0) }
         let subject = managedAppID.flatMap { id in origin.flatMap { permissionSubject(appID: id, origin: $0) } }
         let pageAllowed = documentURL.map { manifest?.allows(documentURL: $0) == true } ?? false
+        // A host-owned document has no manifest; the host vouches for it and
+        // its grant-based actions run without a consent panel. Report that as
+        // declared + granted so the snapshot matches what a call will do.
+        let vouchedByHost = documentURL.map { isHostOwnedDocument?($0) ?? false } ?? false
         var actions: [String: Any] = [:]
         for action in HTMLAppControlledAction.allCases {
             let supported = WebBridgeHostCapabilityPolicy.nativeActionAllowlist?.contains(action.rawValue) ?? true
             let declaration = origin.flatMap { manifest?.declaration(for: action, origin: $0) }
-            let declared = pageAllowed && declaration != nil && subject != nil
+            let declared = (pageAllowed && declaration != nil && subject != nil) || vouchedByHost
             let requiresGrant = HTMLAppBridgeCapabilityPolicy.isGrantBasedAction(action)
             var appPermission = requiresGrant ? "notDetermined" : "notRequired"
             var systemPermission = "notRequired"
             var scope: String?
-            if declared && supported && requiresGrant, let declaration, let subject {
+            if vouchedByHost && supported {
+                appPermission = requiresGrant ? "granted" : "notRequired"
+                scope = requiresGrant ? "session" : nil
+                if action == .getLocation || action == .audioLevel {
+                    systemPermission = nativeAuthorizationProvider.authorizationStatus(
+                        for: HTMLAppBridgeCapabilityPolicy.capability(for: action)
+                    ).rawValue
+                }
+            } else if declared && supported && requiresGrant, let declaration, let subject {
                 let capability = HTMLAppBridgeCapabilityPolicy.capability(for: action)
                 if let grant = permissionLedger.grant(for: subject, capability: capability, actionIdentity: declaration.purposeId),
                    grant.scope == .always {
@@ -442,13 +458,16 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         for action in HTMLAppBridgeCapabilityPolicy.mediaActions {
             let supported = WebBridgeHostCapabilityPolicy.nativeActionAllowlist?.contains(action) ?? true
             let capability = HTMLAppBridgeCapabilityPolicy.capability(for: action, body: [:])
-            let declared = pageAllowed && capability.map { manifest?.capabilities.contains($0) } == true
+            let declared = (pageAllowed && capability.map { manifest?.capabilities.contains($0) } == true) || vouchedByHost
             var info: [String: Any] = ["supported": supported, "declared": declared, "requiresUserGesture": true]
             if let capability {
                 info["capability"] = capability.rawValue
                 var appPermission = "unavailable"
                 var systemPermission = "unavailable"
-                if declared && supported, let subject {
+                if vouchedByHost && supported {
+                    appPermission = "granted"
+                    systemPermission = nativeAuthorizationProvider.authorizationStatus(for: capability).rawValue
+                } else if declared && supported, let subject {
                     appPermission = permissionLedger.grant(for: subject, capability: capability) != nil
                         ? "granted" : "notDetermined"
                     systemPermission = nativeAuthorizationProvider.authorizationStatus(for: capability).rawValue
@@ -512,8 +531,8 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
             return
         }
         // 宿主自有页面（例如 App 内的 SDK 体验室）：没有网关签名的清单，由宿主
-        // 为「当前文档」担保，等价于清单里的动作声明。只跳过声明这一道检查：
-        // 手势门、宿主动作白名单、授权类动作的授权面板都原样保留。
+        // 为「当前文档」担保，等价于清单里的动作声明。手势门和宿主动作白名单
+        // 原样保留；授权类动作不再弹面板、不写账本（见下方 isLocalTrust 分支）。
         let vouchedByHost = isHostOwnedDocument?(documentURL) ?? false
 
         // V2 actions are signed declarations and foreground gestures. Low
@@ -650,6 +669,15 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                 return
             }
             // 本地信任：跳过 gateway 的 manifest 校验，直接查账本
+            // 宿主自有页面：宿主已为当前文档担保，授权面板只是宿主在问用户
+            // 「是否允许宿主自己」，没有决策价值——不弹面板、不写账本，直接放行。
+            // 上面 iOS 系统层的拒绝仍然拦住（用户在「设置」里关掉的能力不因
+            // 宿主担保而打开）。
+            if vouchedByHost {
+                WBKGateTrace.log("host-owned → allowed without panel appID=\(appID)")
+                completion(.allowed)
+                return
+            }
             if let grant = HTMLAppPermissionLedger.shared.grant(for: subject, capability: capability) {
                 WBKGateTrace.log("LEDGER-HIT scope=\(grant.scope.rawValue) appID=\(appID)")
                 completion(.allowed)
