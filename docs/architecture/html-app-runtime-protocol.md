@@ -48,7 +48,7 @@ becoming a framework dependency.
 | Unmanaged page | Any URL opened by the browser. | None beyond normal WebKit behavior. |
 | Managed HTML app | A validated manifest matches the current origin and app ID. | Only declared and user-approved capabilities. |
 | Development app | A managed app explicitly enabled by a DEBUG-only local policy. | Same policy checks, with local origins allowed. |
-| Host-owned page | A page the host app ships itself and vouches for on the current document (`WebJavaScriptBridge.isHostOwnedDocument`), such as an in-app SDK lab. It has no gateway-signed manifest. | Controlled actions pass the declaration gate without a manifest. The gesture gate and the host action allowlist apply unchanged; grant-based actions still go through the same consent flow as any unregistered origin. |
+| Host-owned page | A page the host app ships itself and vouches for on the current document (`WebJavaScriptBridge.isHostOwnedDocument`), such as an in-app SDK lab. It has no gateway-signed manifest. | Controlled actions pass the declaration gate without a manifest. The gesture gate and the host action allowlist apply unchanged. Grant-based actions run without the consent panel and write nothing to the permission ledger: the panel would only be the host asking the user about the host. A capability the user denied in iOS Settings still stops with the settings prompt. `getCapabilities` reports these actions as declared + granted. |
 
 The application identity is never inferred only from a hostname in production.
 The runtime validates `appId`, the active document origin, and the manifest
@@ -58,6 +58,12 @@ A host-owned page is an explicit host decision, not an inferred identity: the
 host evaluates the current document on every call, so a navigation away from
 the vouched page loses the vouching at once, and a pooled bridge drops it when
 it is recycled.
+
+The vouching is not a grant and is never persisted. It covers only the consent
+panel; the iOS system permission is still checked first, so a user who turned
+off location or the microphone in Settings is not overridden by the host.
+Third-party pages (anything with a gateway-signed manifest, or any origin the
+host does not vouch for) keep the full consent flow.
 
 ## High-level Architecture
 

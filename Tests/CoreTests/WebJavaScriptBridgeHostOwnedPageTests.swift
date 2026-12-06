@@ -18,7 +18,11 @@ final class WebJavaScriptBridgeHostOwnedPageTests: XCTestCase {
     }
 
     private final class NativeAuthorizationProvider: HTMLAppNativeAuthorizationProviding {
-        func authorizationStatus(for capability: HTMLAppCapability) -> HTMLAppCapabilityResult.Status { .granted }
+        var status: HTMLAppCapabilityResult.Status = .granted
+        init(status: HTMLAppCapabilityResult.Status = .granted) {
+            self.status = status
+        }
+        func authorizationStatus(for capability: HTMLAppCapability) -> HTMLAppCapabilityResult.Status { status }
     }
 
     private final class ConsentPresenter: HTMLAppPermissionConsentPresenting {
@@ -67,12 +71,12 @@ final class WebJavaScriptBridgeHostOwnedPageTests: XCTestCase {
         bridge.configureManagedHTMLApp(appID: nil, documentURL: page)
     }
 
-    private func makeFixture() -> Fixture {
+    private func makeFixture(nativeStatus: HTMLAppCapabilityResult.Status = .granted) -> Fixture {
         let storage = MemoryStorage()
         let bridge = WebJavaScriptBridge(
             trustRegistry: HTMLAppTrustRegistry(storage: storage),
             permissionLedger: HTMLAppPermissionLedger(storage: storage),
-            nativeAuthorizationProvider: NativeAuthorizationProvider()
+            nativeAuthorizationProvider: NativeAuthorizationProvider(status: nativeStatus)
         )
         let presenter = ConsentPresenter()
         bridge.permissionConsentPresenter = presenter
@@ -186,21 +190,121 @@ final class WebJavaScriptBridgeHostOwnedPageTests: XCTestCase {
         XCTAssertEqual(fixture.presenter.requestCount, 0, "a programmatic call must not summon the consent panel")
     }
 
-    func testHostOwnedPageGrantBasedActionStillAsksTheUser() {
+    // MARK: - Grant-based actions on a host-owned page
+
+    /// The host vouches for its own page, so a consent panel would only be
+    /// the host asking the user about the host: the action runs, nothing is
+    /// written to the ledger, no panel is shown.
+    func testHostOwnedPageRunsGrantBasedActionWithoutAskingTheUser() {
         let fixture = makeFixture()
         fixture.bridge.userGestureValidationOverride = { true }
         fixture.bridge.isHostOwnedDocument = { _ in true }
         show(labPage, on: fixture.bridge)
-        fixture.presenter.selectedScope = nil
 
         let response = call("clipboard", params: ["action": "read"], on: fixture.bridge)
 
-        XCTAssertEqual(fixture.presenter.requestCount, 1, "the host vouching is not a grant")
-        XCTAssertEqual(fixture.presenter.requestedAppIDs, ["local.https://drel.app"])
-        XCTAssertEqual(fixture.presenter.requestedOrigins, ["https://drel.app"])
+        XCTAssertEqual(fixture.presenter.requestCount, 0, "a host-owned page is not asked for consent")
+        XCTAssertEqual(fixture.clipboard.callCount, 1)
+        XCTAssertEqual(response["success"] as? Bool, true)
+    }
+
+    func testHostOwnedPageWritesNoGrantToTheLedger() {
+        let storage = MemoryStorage()
+        let bridge = WebJavaScriptBridge(
+            trustRegistry: HTMLAppTrustRegistry(storage: storage),
+            permissionLedger: HTMLAppPermissionLedger(storage: storage),
+            nativeAuthorizationProvider: NativeAuthorizationProvider()
+        )
+        bridge.userGestureValidationOverride = { true }
+        bridge.isHostOwnedDocument = { _ in true }
+        bridge.nativeHandlers["clipboard"] = CallCountingStub()
+        let presenter = ConsentPresenter()
+        bridge.permissionConsentPresenter = presenter
+        show(labPage, on: bridge)
+
+        _ = call("clipboard", params: ["action": "read"], on: bridge)
+
+        XCTAssertEqual(presenter.requestCount, 0)
+        // No local-trust subject received a grant: the host's vouching is not
+        // persisted as a reusable permission.
+        let subject = HTMLAppPermissionSubject(
+            gatewayIdentity: "local-trust",
+            appID: "local.https://drel.app",
+            origin: "https://drel.app"
+        )
+        XCTAssertNil(HTMLAppPermissionLedger(storage: storage).grant(for: subject, capability: .clipboard))
+    }
+
+    /// A page the host's closure does not vouch for gets nothing from the
+    /// shortcut: with no manifest and no vouching it is stopped at the
+    /// declaration gate, exactly as before this change. (The consent panel
+    /// for a real third-party app is covered by the registered-manifest
+    /// tests in `WebJavaScriptBridgeTests`.)
+    func testPageTheClosureDoesNotVouchForGetsNoShortcut() {
+        let fixture = makeFixture()
+        fixture.bridge.userGestureValidationOverride = { true }
+        fixture.bridge.isHostOwnedDocument = { _ in false }
+        show(labPage, on: fixture.bridge)
+
+        let response = call("clipboard", params: ["action": "read"], on: fixture.bridge)
+
+        XCTAssertEqual(fixture.presenter.requestCount, 0, "no vouching, no declaration: nothing reaches the panel")
         XCTAssertEqual(response["status"] as? String, "denied")
-        XCTAssertEqual(response["error"] as? String, "用户已取消授权")
+        XCTAssertEqual(response["error"] as? String, Self.manifestGateMessage)
         XCTAssertEqual(fixture.clipboard.callCount, 0)
+    }
+
+    /// The host-owned shortcut sits *after* the iOS system-permission check
+    /// in `authorizeIfNeeded`, so a capability the user turned off in
+    /// Settings still stops with the settings prompt. That branch reads the
+    /// process-wide `HTMLAppRuntimeCenter.shared.systemPermissionAdapter`,
+    /// which a unit test cannot replace (it is a `let` and the real adapter
+    /// reports `.notDetermined` for every capability in the test host), so
+    /// the denial itself is verified on a device, not here. What this test
+    /// pins is the part that is testable: a grant-based action whose system
+    /// layer is not consulted runs, with no panel.
+    func testHostOwnedPageDoesNotConsultTheSystemLayerForClipboard() {
+        let fixture = makeFixture(nativeStatus: .denied)
+        fixture.bridge.userGestureValidationOverride = { true }
+        fixture.bridge.isHostOwnedDocument = { _ in true }
+        show(labPage, on: fixture.bridge)
+        // clipboard has no iOS system permission; the provider's status is
+        // irrelevant to it, so a denied stub must not block the call.
+        let response = call("clipboard", params: ["action": "read"], on: fixture.bridge)
+
+        XCTAssertEqual(fixture.presenter.requestCount, 0)
+        XCTAssertEqual(response["success"] as? Bool, true)
+    }
+    /// `getCapabilities` must describe what a call will do. Before this
+    /// change the lab's own page reported every action as `unavailable`
+    /// while the actions ran.
+    func testHostOwnedPageReportsGrantBasedActionsAsGranted() {
+        let fixture = makeFixture()
+        fixture.bridge.isHostOwnedDocument = { _ in true }
+        show(labPage, on: fixture.bridge)
+
+        let response = call("getCapabilities", on: fixture.bridge)
+        let data = response["data"] as? [String: Any]
+        let actions = data?["actions"] as? [String: [String: Any]]
+        XCTAssertEqual(actions?["clipboard"]?["declared"] as? Bool, true)
+        XCTAssertEqual(actions?["clipboard"]?["appPermission"] as? String, "granted")
+        XCTAssertEqual(actions?["sensors"]?["appPermission"] as? String, "granted")
+        XCTAssertEqual(actions?["vibrate"]?["appPermission"] as? String, "notRequired")
+        XCTAssertEqual(actions?["pickImage"]?["declared"] as? Bool, true)
+        XCTAssertEqual(actions?["pickImage"]?["appPermission"] as? String, "granted")
+        XCTAssertEqual(fixture.presenter.requestCount, 0, "reading capabilities never asks for consent")
+    }
+
+    func testPageWithoutVouchingStillReportsActionsAsUnavailable() {
+        let fixture = makeFixture()
+        fixture.bridge.isHostOwnedDocument = { _ in false }
+        show(labPage, on: fixture.bridge)
+
+        let response = call("getCapabilities", on: fixture.bridge)
+        let actions = (response["data"] as? [String: Any])?["actions"] as? [String: [String: Any]]
+        XCTAssertEqual(actions?["clipboard"]?["declared"] as? Bool, false)
+        XCTAssertEqual(actions?["clipboard"]?["appPermission"] as? String, "unavailable")
+        XCTAssertEqual(actions?["pickImage"]?["declared"] as? Bool, false)
     }
 
     func testHostOwnedPageIsStillSubjectToHostActionAllowlist() {
