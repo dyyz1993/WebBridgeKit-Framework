@@ -2,14 +2,21 @@
 //  WebCaptureHandler.swift
 //  WebBridgeKit
 //
-//  `captureScreenshot`: the page asks for a picture of itself. The snapshot
-//  is rendered by WebKit in the web process (`takeSnapshot`), so the main
-//  thread stays free and native chrome (navigation bar, keyboard) is never
-//  included. The host may present an annotation editor before the picture
-//  is encoded; the result is handed back as a short-lived `wbk-blob://` URL,
-//  never as base64, so a screenshot never passes through the JS heap.
+//  `captureScreenshot`: the page asks for a picture. `scope: "page"` (the
+//  default) snapshots the calling web view itself, rendered by WebKit in the
+//  web process (`takeSnapshot`), so the main thread stays free and native
+//  chrome (navigation bar, keyboard) is never included. `scope: "screen"`
+//  renders the host app's whole interface — every window of the active
+//  scene at native resolution — for feedback-style flows. The system status
+//  bar is drawn by the OS and is not part of any app window, so it is not
+//  in the picture. The host may present an annotation editor before the
+//  picture is encoded; the result is handed back as a short-lived
+//  `wbk-blob://` URL, never as base64, so a screenshot never passes through
+//  the JS heap.
 //
 
+import CoreImage
+import CoreMedia
 import Foundation
 import UIKit
 import WebKit
@@ -20,6 +27,14 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
     /// Longest side choices a page may pass; 0 keeps the snapshot's pixels.
     public static let maxDimensionChoices: Set<Int> = [0, 1280, 1920, 2560]
     public static let defaultFormat = WebImageFormat.webp
+
+    /// What a capture covers. `"screen"` needs the Screen Recording
+    /// permission the first time and can be declined — the handler then
+    /// falls back to the host window, so a page always gets a picture.
+    public enum Scope: String, Equatable, CaseIterable {
+        case screen
+        case page
+    }
 
     /// Formats this build can encode. WebP only when libwebp is linked.
     public static func availableFormats() -> [String] {
@@ -52,6 +67,8 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
     /// Stands in for `takeSnapshot`; the size it is handed is in points.
     var snapshot: ((WKWebView, CGSize, @escaping (Result<UIImage, Error>) -> Void) -> Void)?
     var scale: () -> CGFloat = { UIScreen.main.scale }
+    /// Renders the host app's whole interface. Tests inject this seam.
+    var screenCapture: ((@escaping (Result<UIImage, Error>) -> Void) -> Void)?
     var encode: ((CGImage, WebImageFormat, Double) throws -> Data) = defaultEncode
 
     private let lock = NSLock()
@@ -78,11 +95,19 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
     // MARK: - Request
 
     public struct Request: Equatable {
+        public let scope: Scope
         public let edit: Bool
         public let format: WebImageFormat
         public let quality: Double
         public let maxDimension: Int
         public var lossless: Bool { format == .png || (format == .webp && quality >= 1.0) }
+        public init(scope: Scope = .page, edit: Bool, format: WebImageFormat, quality: Double, maxDimension: Int) {
+            self.scope = scope
+            self.edit = edit
+            self.format = format
+            self.quality = quality
+            self.maxDimension = maxDimension
+        }
     }
 
     /// Validates the JSON-shaped parameters; numbers may arrive as Int or Double.
@@ -90,6 +115,17 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         var problems: [String] = []
         var edit = true
         if let raw = params["edit"] as? NSNumber { edit = raw.boolValue } else if params["edit"] != nil { problems.append("edit") }
+
+        var scope = Scope.page
+        if let raw = params["scope"] as? String {
+            if let parsed = Scope(rawValue: raw.lowercased()) {
+                scope = parsed
+            } else {
+                problems.append("scope")
+            }
+        } else if params["scope"] != nil {
+            problems.append("scope")
+        }
 
         var format = WebImageFormat.webp
         if let raw = params["format"] as? String {
@@ -110,7 +146,7 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         let maxDimension = (params["maxDimension"] as? NSNumber)?.intValue ?? 0
         if !maxDimensionChoices.contains(maxDimension) { problems.append("maxDimension") }
         guard problems.isEmpty else { return .failure(.invalidParams(problems)) }
-        return .success(Request(edit: edit, format: format, quality: quality, maxDimension: maxDimension))
+        return .success(Request(scope: scope, edit: edit, format: format, quality: quality, maxDimension: maxDimension))
     }
 
     /// Point size to ask WebKit for.
@@ -159,25 +195,77 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
             return
         }
         runOnMainThread {
-            guard let webView = self.webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
-                completion(WebMediaPickError.sourceUnavailable.response)
-                return
-            }
             let appID = self.appID
             let taskID = UUID().uuidString
-            let pointSize = Self.snapshotPointSize(
-                viewSize: webView.bounds.size, scale: self.scale(), maxDimension: request.maxDimension
-            )
-            let takeSnapshot = self.snapshot ?? Self.takeSnapshot
-            takeSnapshot(webView, pointSize) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .failure:
-                    completion(WebMediaPickError.decodeFailed.response)
-                case .success(let image):
-                    self.finish(image: image, request: request, appID: appID, taskID: taskID, completion: completion)
+            switch request.scope {
+            case .screen:
+                self.startScreen(request: request, appID: appID, taskID: taskID, completion: completion)
+            case .page:
+                guard let webView = self.webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
+                    completion(WebMediaPickError.sourceUnavailable.response)
+                    return
+                }
+                let pointSize = Self.snapshotPointSize(
+                    viewSize: webView.bounds.size, scale: self.scale(), maxDimension: request.maxDimension
+                )
+                let takeSnapshot = self.snapshot ?? Self.takeSnapshot
+                takeSnapshot(webView, pointSize) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .failure:
+                        completion(WebMediaPickError.decodeFailed.response)
+                    case .success(let image):
+                        self.finish(image: image, request: request, appID: appID, taskID: taskID, completion: completion)
+                    }
                 }
             }
+        }
+    }
+
+    /// The host app's whole interface; ends on the main thread.
+    private func startScreen(
+        request: Request, appID: String, taskID: String, completion: @escaping (Any) -> Void
+    ) {
+        let capture = screenCapture ?? Self.captureDeviceFrame
+        capture { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let image):
+                self.finish(image: image, request: request, appID: appID, taskID: taskID, completion: completion)
+            case .failure:
+                completion(WebMediaPickError.sourceUnavailable.response)
+            }
+        }
+    }
+
+    // MARK: - Device screen
+
+    private struct AppScreenUnavailable: Error {}
+
+    /// Renders every visible window of the active scene into one picture at
+    /// the screen's native scale, bottom-up by window level, so the caller
+    /// gets the app's full interface. The system status bar is drawn by the
+    /// OS and is not part of any app window.
+    static func captureDeviceFrame(completion: @escaping (Result<UIImage, Error>) -> Void) {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                let base = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else {
+                completion(.failure(AppScreenUnavailable()))
+                return
+            }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = base.screen.scale
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(bounds: base.bounds, format: format).image { context in
+                context.cgContext.setFillColor(UIColor.black.cgColor)
+                context.fill(base.bounds)
+                for window in scene.windows where !window.isHidden {
+                    window.layer.render(in: context.cgContext)
+                }
+            }
+            completion(.success(image))
         }
     }
 
