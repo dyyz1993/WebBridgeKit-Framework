@@ -71,6 +71,8 @@ build_*/
 
 # AI/Tool generated temporary files
 *.py
+# Repository tooling written in Python (verify-docs-links.py, add-lucide-icons.py)
+!tools/*.py
 *.example
 *.patch
 manifest_cache_demo
