@@ -22,6 +22,20 @@ final class WebBridgePoolTests: XCTestCase {
 
     // MARK: - Warmup
 
+    /// A host-owned page that builds its own configuration still needs the
+    /// `window.BarkBridge` object: Drel 180 opened a lab example in a host
+    /// panel and the page read no bridge.
+    func testBridgeUserScriptDefinesCallNativeAtDocumentStart() {
+        let script = WebBridgePool.bridgeUserScript
+        XCTAssertEqual(script.injectionTime, .atDocumentStart)
+        XCTAssertTrue(script.isForMainFrameOnly)
+        XCTAssertTrue(script.source.contains("window.BarkBridge = {"))
+        XCTAssertTrue(script.source.contains("callNative: function(action, params)"))
+        XCTAssertTrue(script.source.contains("messageHandlers.barkBridge.postMessage"))
+        XCTAssertTrue(script.source.contains("receiveResult: function(result)"))
+        XCTAssertTrue(script.source.contains("receiveEvent: function(event, data)"))
+    }
+
     func testWarmupCreatesBridge() {
         let expectation = self.expectation(description: "warmup")
         pool.warmup {
