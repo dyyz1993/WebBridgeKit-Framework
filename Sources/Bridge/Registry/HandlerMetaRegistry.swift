@@ -86,8 +86,9 @@ public class HandlerMetaRegistry {
             displayName: "触感反馈",
             description: "触发设备触感反馈",
             parameters: [
-                ParamDef(name: "type", type: .string, required: false, defaultValue: "medium",
-                         description: "反馈类型", options: ["light", "medium", "heavy", "success", "warning", "error"])
+                ParamDef(name: "style", type: .string, required: false, defaultValue: WebHapticHandler.defaultStyle,
+                         description: "反馈类型",
+                         options: ["light", "medium", "heavy", "success", "warning", "error", "selection"])
             ]
         ))
 
@@ -97,8 +98,9 @@ public class HandlerMetaRegistry {
             displayName: "振动",
             description: "触发设备振动",
             parameters: [
-                ParamDef(name: "duration", type: .double, required: false, defaultValue: "0.3",
-                         description: "振动时长（秒）")
+                ParamDef(name: "duration", type: .int, required: false,
+                         defaultValue: String(WebVibrateHandler.defaultDuration),
+                         description: "振动时长（毫秒），最多按 \(WebVibrateHandler.maximumDuration) 毫秒执行")
             ]
         ))
 

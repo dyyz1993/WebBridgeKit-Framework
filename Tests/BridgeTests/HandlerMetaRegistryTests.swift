@@ -66,6 +66,28 @@ final class HandlerMetaRegistryTests: XCTestCase {
         XCTAssertFalse(haptic?.requiresHardware ?? true)
     }
 
+    /// The parameter list is the machine-readable contract (generated API
+    /// docs, `execute_handler` validation): it must name what the handlers read.
+    func testFeedbackHandlersDeclareTheParametersTheirHandlersRead() {
+        let registry = HandlerRegistry.shared
+
+        let haptic = registry.handler(for: "haptic")?.parameters
+        XCTAssertEqual(haptic?.map { $0.name }, ["style"], "WebHapticHandler reads `style`")
+        XCTAssertEqual(haptic?.first?.defaultValue, WebHapticHandler.defaultStyle)
+        XCTAssertEqual(haptic?.first?.options?.last, "selection")
+
+        let unknownStyle = WebHapticHandler.feedback(for: "not-a-style")
+        for style in haptic?.first?.options ?? [] where style != WebHapticHandler.defaultStyle {
+            XCTAssertNotEqual(WebHapticHandler.feedback(for: style), unknownStyle,
+                             "declared style \(style) must run its own feedback")
+        }
+
+        let vibrate = registry.handler(for: "vibrate")?.parameters
+        XCTAssertEqual(vibrate?.map { $0.name }, ["duration"], "WebVibrateHandler reads `duration`")
+        XCTAssertEqual(vibrate?.first?.type, .int)
+        XCTAssertEqual(vibrate?.first?.defaultValue, String(WebVibrateHandler.defaultDuration))
+    }
+
     func testRegisterAllIncludesPhotoHandlerWithMinimumVersion() {
         let registry = HandlerRegistry.shared
         let photo = registry.handler(for: "photo")
