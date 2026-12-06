@@ -96,12 +96,7 @@ public class WebBridgePool {
         ManifestURLSchemeHandler.register(to: config, scheme: "custom")
 
         // 预注入 Bridge 脚本
-        let bridgeScript = getBridgeScript()
-        let script = WKUserScript(
-            source: bridgeScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        )
+        let script = Self.bridgeUserScript
         config.userContentController.addUserScript(script)
 
         self.preheatedUserScript = script
@@ -177,6 +172,19 @@ public class WebBridgePool {
     }
 
     // MARK: - Helper
+
+    /// The `window.BarkBridge` document-start script for a host-owned page
+    /// that builds its own `WKWebViewConfiguration` instead of taking the
+    /// pooled one. Without it a page has no `callNative` to call: the lab's
+    /// own page defines the object inline, the example pages do not, so on
+    /// Drel 180 a lab example opened in a host panel read no bridge.
+    public static var bridgeUserScript: WKUserScript {
+        WKUserScript(
+            source: WebBridgePool.shared.getBridgeScript(),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+    }
 
     /// 获取 Bridge 脚本
     private func getBridgeScript() -> String {
