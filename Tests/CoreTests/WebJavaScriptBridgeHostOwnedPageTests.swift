@@ -292,7 +292,36 @@ final class WebJavaScriptBridgeHostOwnedPageTests: XCTestCase {
         XCTAssertEqual(actions?["vibrate"]?["appPermission"] as? String, "notRequired")
         XCTAssertEqual(actions?["pickImage"]?["declared"] as? Bool, true)
         XCTAssertEqual(actions?["pickImage"]?["appPermission"] as? String, "granted")
+        // Bluetooth has a handler and a capability, but is neither a V2
+        // controlled action nor a media action by nature; a page that gates
+        // its UI on this snapshot must still see it (it scanned fine on a
+        // device while the snapshot stayed silent about it).
+        XCTAssertEqual(actions?["bluetooth"]?["declared"] as? Bool, true)
+        XCTAssertEqual(actions?["bluetooth"]?["appPermission"] as? String, "granted")
+        XCTAssertEqual(actions?["bluetooth"]?["capability"] as? String, "bluetooth")
         XCTAssertEqual(fixture.presenter.requestCount, 0, "reading capabilities never asks for consent")
+    }
+
+    /// Pins the discovered action set. A capability-backed action that is
+    /// registered but missing from both `HTMLAppControlledAction` and
+    /// `mediaActions` is invisible to pages; this fails when one is added
+    /// without being listed.
+    func testHostOwnedPageReportsEveryDiscoverableAction() {
+        let fixture = makeFixture()
+        fixture.bridge.isHostOwnedDocument = { _ in true }
+        show(labPage, on: fixture.bridge)
+
+        let response = call("getCapabilities", on: fixture.bridge)
+        let data = response["data"] as? [String: Any]
+        let actions = data?["actions"] as? [String: [String: Any]]
+        let expected = Set(HTMLAppControlledAction.allCases.map(\.rawValue))
+            .union(HTMLAppBridgeCapabilityPolicy.mediaActions)
+        XCTAssertEqual(Set((actions ?? [:]).keys), expected)
+        XCTAssertEqual(expected.count, 16)
+        for (action, info) in actions ?? [:] {
+            XCTAssertEqual(info["supported"] as? Bool, true, action)
+            XCTAssertEqual(info["requiresUserGesture"] as? Bool, true, action)
+        }
     }
 
     func testPageWithoutVouchingStillReportsActionsAsUnavailable() {

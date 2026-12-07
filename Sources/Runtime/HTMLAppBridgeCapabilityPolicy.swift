@@ -26,8 +26,11 @@ public protocol HTMLAppSessionScopedHandling: AnyObject {
 public enum HTMLAppBridgeCapabilityPolicy {
     /// Capability-backed actions outside the V2 controlled set. `getCapabilities`
     /// reports them so pages can detect support without user-agent sniffing.
+    /// Every action `capability(for:body:)` maps to a capability must be listed
+    /// here or in `controlledAction(for:)`; otherwise the page cannot discover it.
     public static let mediaActions: [String] = [
-        "photo", "camera", "file", "pickImage", "pickVideo", "captureScreenshot"
+        "photo", "camera", "file", "pickImage", "pickVideo", "captureScreenshot",
+        "bluetooth"
     ]
 
     public static func controlledAction(for action: String) -> HTMLAppControlledAction? {
