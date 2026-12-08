@@ -58,6 +58,20 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         didSet { effectiveEditor = annotationEditor }
     }
     private var effectiveEditor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)?
+    /// The editor that also returns the typed notes (build 186). A host sets
+    /// this **or** `annotationEditor`; when both exist the annotated one wins
+    /// and a host that only ever knew the old callback keeps working.
+    public static var annotatedEditor: ((UIImage, @escaping (WebCaptureAnnotation?) -> Void) -> Void)?
+    public var annotatedEditor: ((UIImage, @escaping (WebCaptureAnnotation?) -> Void) -> Void)? {
+        didSet { effectiveAnnotatedEditor = annotatedEditor }
+    }
+    private var effectiveAnnotatedEditor: ((UIImage, @escaping (WebCaptureAnnotation?) -> Void) -> Void)?
+    var notesEditor: ((UIImage, @escaping (WebCaptureAnnotation?) -> Void) -> Void)? {
+        effectiveAnnotatedEditor ?? Self.annotatedEditor
+    }
+    /// Composes the "notes under the picture" variant. A host that never sets
+    /// it gets the framework default style (system fonts, light paper).
+    public static var notesComposer: WebCaptureNotesComposer = WebCaptureNotesComposer(style: .default)
     var editor: ((UIImage, @escaping (UIImage?) -> Void) -> Void)? {
         effectiveEditor ?? Self.annotationEditor
     }
@@ -100,13 +114,18 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         public let format: WebImageFormat
         public let quality: Double
         public let maxDimension: Int
+        /// How the page wants the typed notes delivered (build 186). Only
+        /// meaningful with `edit`; `edit: false` never produces notes.
+        public let notes: WebCaptureNotesMode
         public var lossless: Bool { format == .png || (format == .webp && quality >= 1.0) }
-        public init(scope: Scope = .page, edit: Bool, format: WebImageFormat, quality: Double, maxDimension: Int) {
+        public init(scope: Scope = .page, edit: Bool, format: WebImageFormat, quality: Double, maxDimension: Int,
+                    notes: WebCaptureNotesMode = .both) {
             self.scope = scope
             self.edit = edit
             self.format = format
             self.quality = quality
             self.maxDimension = maxDimension
+            self.notes = notes
         }
     }
 
@@ -145,8 +164,21 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
 
         let maxDimension = (params["maxDimension"] as? NSNumber)?.intValue ?? 0
         if !maxDimensionChoices.contains(maxDimension) { problems.append("maxDimension") }
+
+        var notes = WebCaptureNotesMode.both
+        if let raw = params["notes"] as? String {
+            if let parsed = WebCaptureNotesMode(rawValue: raw.lowercased()) {
+                notes = parsed
+            } else {
+                problems.append("notes")
+            }
+        } else if params["notes"] != nil {
+            problems.append("notes")
+        }
+
         guard problems.isEmpty else { return .failure(.invalidParams(problems)) }
-        return .success(Request(scope: scope, edit: edit, format: format, quality: quality, maxDimension: maxDimension))
+        return .success(Request(scope: scope, edit: edit, format: format, quality: quality,
+                                 maxDimension: maxDimension, notes: notes))
     }
 
     /// Point size to ask WebKit for.
@@ -274,34 +306,44 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         completion: @escaping (Any) -> Void
     ) {
         let edit = request.edit
-        let encode = self.encode
-        let store = self.store
-        let continueWith: (UIImage?) -> Void = { [weak self] edited in
-            guard let self else { return }
-            guard let edited else {
-                completion(["status": "cancelled"])
-                return
-            }
+        let composer = Self.notesComposer
+        let notesMode = request.notes
+        // Everything below runs once, on the work queue, then hands the
+        // payload to the main thread. The three blobs share one task so they
+        // expire together.
+        let deliver: (UIImage, [WebCaptureNote], UIImage?) -> Void = { marked, notes, original in
             self.workQueue.async {
                 do {
-                    guard let cgImage = edited.cgImage else { throw WebMediaPickError.decodeFailed }
-                    let data = try encode(cgImage, request.format, request.quality)
-                    let blob = try store.stage(
-                        appID: appID, taskID: taskID, data: data,
-                        fileExtension: request.format.fileExtension, mimeType: request.format.mimeType
-                    )
-                    let payload: [String: Any] = [
-                        "id": blob.id,
-                        "url": store.url(for: blob).absoluteString,
-                        "name": "screenshot.\(request.format.fileExtension)",
-                        "mime": blob.mimeType,
-                        "size": blob.size,
-                        "width": cgImage.width,
-                        "height": cgImage.height,
-                        "format": request.format.rawValue,
-                        "lossless": request.lossless,
-                        "expiresAt": Int64(blob.expiresAt.timeIntervalSince1970 * 1000)
-                    ]
+                    let main = try self.stage(marked, request: request, appID: appID, taskID: taskID, suffix: "screenshot")
+                    var payload = main
+                    var stagedOriginal: UIImage?
+                    switch notesMode {
+                    case .both, .image:
+                        payload["notes"] = notes.map { ["index": $0.index, "text": $0.text,
+                                                         "x": Self.rounded($0.x), "y": Self.rounded($0.y)] }
+                        if let merged = composer.compose(marked, notes: notes) {
+                            payload["merged"] = try self.stage(merged, request: request, appID: appID, taskID: taskID,
+                                                               suffix: "screenshot-notes")
+                        } else {
+                            payload["merged"] = NSNull()
+                        }
+                        stagedOriginal = original
+                    case .separate:
+                        payload["notes"] = notes.map { ["index": $0.index, "text": $0.text,
+                                                         "x": Self.rounded($0.x), "y": Self.rounded($0.y)] }
+                        payload["merged"] = NSNull()
+                        stagedOriginal = original
+                    case .none:
+                        // The numbers stay on the picture; no text leaves.
+                        payload["notes"] = [Any]()
+                        payload["merged"] = NSNull()
+                    }
+                    if let stagedOriginal {
+                        payload["original"] = try self.stage(stagedOriginal, request: request, appID: appID, taskID: taskID,
+                                                              suffix: "screenshot-original")
+                    } else {
+                        payload["original"] = NSNull()
+                    }
                     DispatchQueue.main.async { completion(payload) }
                 } catch let error as WebMediaPickError {
                     DispatchQueue.main.async { completion(error.response) }
@@ -312,12 +354,50 @@ public final class WebCaptureHandler: BaseWebNativeHandler,
         }
 
         runOnMainThread {
-            if edit, let editor = self.editor {
-                editor(image, continueWith)
+            if edit, let annotated = self.notesEditor {
+                annotated(image) { result in
+                    guard let result else { completion(["status": "cancelled"]); return }
+                    deliver(result.image, result.spokenNotes, result.original)
+                }
+            } else if edit, let editor = self.editor {
+                editor(image) { edited in
+                    guard let edited else { completion(["status": "cancelled"]); return }
+                    deliver(edited, [], nil)
+                }
             } else {
-                continueWith(image)
+                deliver(image, [], nil)
             }
         }
+    }
+
+    /// Encodes one picture and stages it; the receipt is what the page sees.
+    private func stage(
+        _ image: UIImage, request: Request, appID: String, taskID: String, suffix: String
+    ) throws -> [String: Any] {
+        guard let cgImage = image.cgImage else { throw WebMediaPickError.decodeFailed }
+        let data = try self.encode(cgImage, request.format, request.quality)
+        let blob = try self.store.stage(
+            appID: appID, taskID: taskID, data: data,
+            fileExtension: request.format.fileExtension, mimeType: request.format.mimeType
+        )
+        return [
+            "id": blob.id,
+            "url": store.url(for: blob).absoluteString,
+            "name": "\(suffix).\(request.format.fileExtension)",
+            "mime": blob.mimeType,
+            "size": blob.size,
+            "width": cgImage.width,
+            "height": cgImage.height,
+            "format": request.format.rawValue,
+            "lossless": request.lossless,
+            "expiresAt": Int64(blob.expiresAt.timeIntervalSince1970 * 1000)
+        ]
+    }
+
+
+    /// Four decimals is a tenth of a point on a 1170-pixel picture.
+    private static func rounded(_ value: CGFloat) -> Double {
+        (Double(value) * 10_000).rounded() / 10_000
     }
 
     // MARK: - Snapshot

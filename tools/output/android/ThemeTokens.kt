@@ -17,6 +17,10 @@ object ThemeTokens {
     object Color {
         val accentLight = Color(0xFF8B5CF6)
         val accentSoftLight = Color(0xFFF3EFFE)
+        val annotationAccentLight = Color(0xFF0A84FF)
+        val annotationGlassLight = Color(0x6B282C38)
+        val annotationMarkLight = Color(0xFFFF453A)
+        val annotationSelectionLight = Color(0xFFFFD60A)
         val backgroundLight = Color(0xFFF8F9FC)
         val backgroundSecondaryLight = Color(0xFFF0F2F7)
         val backgroundTertiaryLight = Color(0xFFE8EBF2)
@@ -49,6 +53,10 @@ object ThemeTokens {
 
         val accentDark = Color(0xFFA78BFA)
         val accentSoftDark = Color(0x23A78BFA)
+        val annotationAccentDark = Color(0xFF0A84FF)
+        val annotationGlassDark = Color(0x6B282C38)
+        val annotationMarkDark = Color(0xFFFF453A)
+        val annotationSelectionDark = Color(0xFFFFD60A)
         val backgroundDark = Color(0xFF0F1117)
         val backgroundSecondaryDark = Color(0xFF1A1D28)
         val backgroundTertiaryDark = Color(0xFF252A38)
@@ -82,6 +90,10 @@ object ThemeTokens {
         // Dynamic colors (use with isSystemInDarkTheme())
         val accent @Composable get() = if (isSystemInDarkTheme()) accentDark else accentLight
         val accentSoft @Composable get() = if (isSystemInDarkTheme()) accentSoftDark else accentSoftLight
+        val annotationAccent @Composable get() = if (isSystemInDarkTheme()) annotationAccentDark else annotationAccentLight
+        val annotationGlass @Composable get() = if (isSystemInDarkTheme()) annotationGlassDark else annotationGlassLight
+        val annotationMark @Composable get() = if (isSystemInDarkTheme()) annotationMarkDark else annotationMarkLight
+        val annotationSelection @Composable get() = if (isSystemInDarkTheme()) annotationSelectionDark else annotationSelectionLight
         val background @Composable get() = if (isSystemInDarkTheme()) backgroundDark else backgroundLight
         val backgroundSecondary @Composable get() = if (isSystemInDarkTheme()) backgroundSecondaryDark else backgroundSecondaryLight
         val backgroundTertiary @Composable get() = if (isSystemInDarkTheme()) backgroundTertiaryDark else backgroundTertiaryLight

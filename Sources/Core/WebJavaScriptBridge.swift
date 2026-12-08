@@ -494,6 +494,11 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
                 info["maxDimensionChoices"] = WebCaptureHandler.maxDimensionChoices.sorted()
                 info["defaultFormat"] = WebCaptureHandler.defaultFormat.rawValue
                 info["annotates"] = true
+                // Build 186+: the editor also returns typed notes and the
+                // composed "notes under the picture" variant (see
+                // docs/api/capture-screenshot-v1.md). Older hosts omit this.
+                info["notes"] = WebCaptureHandler.annotatedEditor != nil
+                info["notesModes"] = WebCaptureNotesMode.allCases.map(\.rawValue)
             }
             actions[action] = info
         }

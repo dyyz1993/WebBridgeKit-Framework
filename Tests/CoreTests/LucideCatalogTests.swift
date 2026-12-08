@@ -37,6 +37,24 @@ final class LucideCatalogTests: XCTestCase {
         XCTAssertNil(UIImage(lucideId: "definitely-not-a-lucide-icon"))
     }
 
+
+    /// The screenshot annotation editor's toolbar (Drel build 186) names
+    /// these by id; the user rejected the SF stand-ins twice.
+    func testTheAnnotationEditorIconsResolveToVectorAssets() {
+        for id in ["box-select", "eraser", "type", "undo-2", "redo-2", "grip-vertical",
+                   "pencil", "check", "send", "brush", "spray-can"] {
+            let image = UIImage(lucideId: id)
+            XCTAssertNotNil(image, "Lucide icon \"\(id)\" is not in Sources/Theme/icons.xcassets")
+            XCTAssertGreaterThan(image?.size.width ?? 0, 0, "\"\(id)\" renders at nothing")
+        }
+        // The three the user may pick for the mosaic button are distinct glyphs.
+        let eraser = UIImage(lucideId: "eraser")?.pngData()
+        let brush = UIImage(lucideId: "brush")?.pngData()
+        let spray = UIImage(lucideId: "spray-can")?.pngData()
+        XCTAssertNotEqual(eraser, brush)
+        XCTAssertNotEqual(brush, spray)
+    }
+
     func testBluetoothIsItsOwnGlyph() throws {
         // The bluetooth interface used to borrow `wifi` because the catalog
         // had no bluetooth glyph (Drel `SDKLabCatalog.icons`).
