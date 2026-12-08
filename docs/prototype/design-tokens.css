@@ -7,6 +7,10 @@
 :root {
   --color-accent: rgb(139, 92, 246);
   --color-accentSoft: rgb(243, 239, 254);
+  --color-annotationAccent: rgb(10, 132, 255);
+  --color-annotationGlass: rgba(40, 44, 56, 0.42);
+  --color-annotationMark: rgb(255, 69, 58);
+  --color-annotationSelection: rgb(255, 214, 10);
   --color-background: rgb(248, 249, 252);
   --color-backgroundSecondary: rgb(240, 242, 247);
   --color-backgroundTertiary: rgb(232, 235, 242);
@@ -203,6 +207,10 @@
   :root {
     --color-accent: rgb(167, 139, 250);
     --color-accentSoft: rgba(167, 139, 250, 0.14);
+    --color-annotationAccent: rgb(10, 132, 255);
+    --color-annotationGlass: rgba(40, 44, 56, 0.42);
+    --color-annotationMark: rgb(255, 69, 58);
+    --color-annotationSelection: rgb(255, 214, 10);
     --color-background: rgb(15, 17, 23);
     --color-backgroundSecondary: rgb(26, 29, 40);
     --color-backgroundTertiary: rgb(37, 42, 56);
@@ -238,6 +246,10 @@
 [data-theme="dark"] {
   --color-accent: rgb(167, 139, 250);
   --color-accentSoft: rgba(167, 139, 250, 0.14);
+  --color-annotationAccent: rgb(10, 132, 255);
+  --color-annotationGlass: rgba(40, 44, 56, 0.42);
+  --color-annotationMark: rgb(255, 69, 58);
+  --color-annotationSelection: rgb(255, 214, 10);
   --color-background: rgb(15, 17, 23);
   --color-backgroundSecondary: rgb(26, 29, 40);
   --color-backgroundTertiary: rgb(37, 42, 56);

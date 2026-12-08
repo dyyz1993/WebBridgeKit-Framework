@@ -12,6 +12,7 @@ public enum LucideIcon: CaseIterable {
     case server, hardDrive, network, globe, doc, folder
     case ellipsis, circle, qrCode
     case cloudDownload, cloud
+    case boxSelect, eraser, type, undo, redo, gripVertical, brush, sprayCan
 
     var lucideId: String {
         switch self {
@@ -83,6 +84,14 @@ public enum LucideIcon: CaseIterable {
         case .qrCode: return "qr-code"
         case .cloudDownload: return "cloud-download"
         case .cloud: return "cloud"
+        case .boxSelect: return "box-select"
+        case .eraser: return "eraser"
+        case .type: return "type"
+        case .undo: return "undo-2"
+        case .redo: return "redo-2"
+        case .gripVertical: return "grip-vertical"
+        case .brush: return "brush"
+        case .sprayCan: return "spray-can"
         }
     }
 
@@ -156,6 +165,14 @@ public enum LucideIcon: CaseIterable {
         case .ellipsis: return "ellipsis"
         case .circle: return "circle"
         case .qrCode: return "qrcode.viewfinder"
+        case .boxSelect: return "selection.viewfinder"
+        case .eraser: return "eraser"
+        case .type: return "textformat"
+        case .undo: return "arrow.uturn.backward"
+        case .redo: return "arrow.uturn.forward"
+        case .gripVertical: return "line.3.horizontal"
+        case .brush: return "paintbrush"
+        case .sprayCan: return "spray"
         }
     }
 

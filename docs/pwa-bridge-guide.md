@@ -157,7 +157,9 @@ for (const file of result.data.files) {
 
 ### 4.3 截取当前网页 + 标注 + 压缩（`captureScreenshot`）
 
-「截图反馈」入口：页面在一次点击后拿到当前网页的图片，可先进宿主的标注界面（框选、文字、双指缩放），压缩在原生侧完成，结果以短期 `wbk-blob://` URL 返回，不走 base64。默认 WebP 无损（iPhone 13 的 UI 截图约 71 KB，PNG 的 1/4），可指定 `jpeg` / `png`。能力复用 `fileExport` 授权，不涉及 iOS 系统权限。完整契约见 [docs/api/capture-screenshot-v1.md](api/capture-screenshot-v1.md)。
+「截图反馈」入口：页面在一次点击后拿到当前网页或整个屏幕的图片，可先进宿主的标注界面（编号、画笔、框选、马赛克、文字，双指缩放），压缩在原生侧完成，结果以短期 `wbk-blob://` URL 返回，不走 base64。默认 WebP 无损（iPhone 13 的 UI 截图约 71 KB，PNG 的 1/4），可指定 `jpeg` / `png`。能力复用 `fileExport` 授权，不涉及 iOS 系统权限。
+
+1.5.12 起标注界面支持**编号说明**：用户在图上贴 ①②③，每个编号可以写一句说明（也可以不写）。`notes: 'both'`（默认）时页面同时拿到 `notes`（结构化文本，`[{ index, text, x, y }]`，只含写了字的）和 `merged`（说明排在截图下方的合成图），`original` 是无标注原图；`notes: 'separate' | 'image' | 'none'` 各取所需。让模型或客服「按编号对照」时用文本，直接发给人看时用合成图。先看 `getCapabilities().actions.captureScreenshot.notes`，老宿主没有这个字段。完整契约见 [docs/api/capture-screenshot-v1.md](api/capture-screenshot-v1.md)。
 
 ## 5. 授权数据与撤销
 

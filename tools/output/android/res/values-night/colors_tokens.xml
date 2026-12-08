@@ -3,6 +3,10 @@
 <resources>
     <color name="accent">#FFA78BFA</color>
     <color name="accent_soft">#23A78BFA</color>
+    <color name="annotation_accent">#FF0A84FF</color>
+    <color name="annotation_glass">#6B282C38</color>
+    <color name="annotation_mark">#FFFF453A</color>
+    <color name="annotation_selection">#FFFFD60A</color>
     <color name="background">#FF0F1117</color>
     <color name="background_secondary">#FF1A1D28</color>
     <color name="background_tertiary">#FF252A38</color>

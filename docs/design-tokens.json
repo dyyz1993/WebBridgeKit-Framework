@@ -43,7 +43,11 @@
       "navigationBarBackground": "#FFFFFF",
       "tabBarBackground": "#FFFFFF",
       "overlay": "rgba(17,24,39,0.42)",
-      "shadow": "rgba(17,24,39,0.10)"
+      "shadow": "rgba(17,24,39,0.10)",
+      "annotationMark": "#FF453A",
+      "annotationSelection": "#FFD60A",
+      "annotationAccent": "#0A84FF",
+      "annotationGlass": "rgba(40,44,56,0.42)"
     },
     "dark": {
       "background": "#0F1117",
@@ -76,7 +80,11 @@
       "navigationBarBackground": "#0F1117",
       "tabBarBackground": "#10141A",
       "overlay": "rgba(0,0,0,0.58)",
-      "shadow": "rgba(0,0,0,0.30)"
+      "shadow": "rgba(0,0,0,0.30)",
+      "annotationMark": "#FF453A",
+      "annotationSelection": "#FFD60A",
+      "annotationAccent": "#0A84FF",
+      "annotationGlass": "rgba(40,44,56,0.42)"
     },
     "compatibility": {
       "divider": { "ref": "separator" },

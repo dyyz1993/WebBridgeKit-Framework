@@ -23,6 +23,24 @@ final class WebCaptureParameterTests: XCTestCase {
         XCTAssertEqual(request.quality, 1.0)
         XCTAssertEqual(request.maxDimension, 0)
         XCTAssertTrue(request.lossless)
+        XCTAssertEqual(request.notes, .both)
+    }
+
+    func testNotesAcceptsTheFourValuesCaseInsensitively() throws {
+        XCTAssertEqual(try parse(["notes": "both"]).notes, .both)
+        XCTAssertEqual(try parse(["notes": "IMAGE"]).notes, .image)
+        XCTAssertEqual(try parse(["notes": "Separate"]).notes, .separate)
+        XCTAssertEqual(try parse(["notes": "none"]).notes, .none)
+    }
+
+    func testAnUnknownNotesValueIsNamedWithTheOtherProblems() {
+        XCTAssertEqual(Set(invalidFields(["notes": "maybe"])), ["notes"])
+        XCTAssertEqual(Set(invalidFields(["notes": 1])), ["notes"])
+        XCTAssertEqual(Set(invalidFields(["notes": "yes", "format": "heic"])), ["notes", "format"])
+    }
+
+    func testNotesModesAreAdvertisedInStableOrder() {
+        XCTAssertEqual(WebCaptureNotesMode.allCases.map(\.rawValue), ["both", "image", "separate", "none"])
     }
 
     func testFormatAcceptsJpegAliasAndIsCaseInsensitive() throws {
@@ -147,8 +165,8 @@ final class WebCaptureParameterTests: XCTestCase {
 
 final class WebCaptureDeliveryTests: XCTestCase {
     private var directory: URL!
-    private var store: WebBlobStore!
-    private var retainedView: WKWebView?
+    var store: WebBlobStore!
+    var retainedView: WKWebView?
 
     private final class SnapshotDocument: NSObject, WKNavigationDelegate {
         let finished = XCTestExpectation(description: "document loaded")
@@ -180,7 +198,7 @@ final class WebCaptureDeliveryTests: XCTestCase {
 
     /// A flat 8×8 image: every pixel is the same colour, so lossless WebP must
     /// reproduce it exactly and come out far smaller than the raw bytes.
-    private func flatImage(width: Int = 8, height: Int = 8, color: (UInt8, UInt8, UInt8, UInt8) = (240, 60, 120, 255)) -> CGImage {
+    func flatImage(width: Int = 8, height: Int = 8, color: (UInt8, UInt8, UInt8, UInt8) = (240, 60, 120, 255)) -> CGImage {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for index in 0..<(width * height) {
             pixels[index * 4] = color.0; pixels[index * 4 + 1] = color.1
@@ -199,7 +217,7 @@ final class WebCaptureDeliveryTests: XCTestCase {
     /// The handler snapshots `webView`; tests substitute the snapshot itself
     /// but the handler still requires a sized view to exist.
     @MainActor
-    private func makeHandler(frame: CGRect = CGRect(x: 0, y: 0, width: 393, height: 852)) -> WebCaptureHandler {
+    func makeHandler(frame: CGRect = CGRect(x: 0, y: 0, width: 393, height: 852)) -> WebCaptureHandler {
         let handler = WebCaptureHandler()
         handler.store = store
         // `webView` is weak, so the fixture keeps the view alive for the test.
@@ -457,6 +475,7 @@ final class WebCaptureDeliveryTests: XCTestCase {
         wait(for: [expectation], timeout: 5)
         XCTAssertEqual(snapshotCalls, 0)
     }
+
     // MARK: - Scope
 
     private func invalidScopeFields(_ params: [String: Any]) -> [String] {
