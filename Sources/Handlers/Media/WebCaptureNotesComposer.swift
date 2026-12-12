@@ -21,13 +21,17 @@ public struct WebCaptureNotesComposer {
         public let ink: UIColor
         public let secondary: UIColor
         public let numberFill: UIColor
+        /// Per-marker palette (1…10, cycling beyond 10). When empty, every
+        /// badge falls back to `numberFill`.
+        public let numberPalette: [UIColor]
         public let numberInk: UIColor
         public let rule: UIColor
         public let title: String
 
         public init(titleFont: UIFont, bodyFont: UIFont, numberFont: UIFont,
                     paper: UIColor, ink: UIColor, secondary: UIColor,
-                    numberFill: UIColor, numberInk: UIColor, rule: UIColor, title: String) {
+                    numberFill: UIColor, numberInk: UIColor, rule: UIColor, title: String,
+                    numberPalette: [UIColor] = []) {
             self.titleFont = titleFont
             self.bodyFont = bodyFont
             self.numberFont = numberFont
@@ -35,26 +39,52 @@ public struct WebCaptureNotesComposer {
             self.ink = ink
             self.secondary = secondary
             self.numberFill = numberFill
+            self.numberPalette = numberPalette
             self.numberInk = numberInk
             self.rule = rule
             self.title = title
         }
 
+        /// The 10-colour palette shared with the screenshot annotation markers
+        /// so each number ①…⑩ keeps the same distinct colour in the screenshot
+        /// and in the composed notes list below it.
+        public static var defaultNumberPalette: [UIColor] {
+            [
+                ThemeTokens.Color.annotationMarker1,
+                ThemeTokens.Color.annotationMarker2,
+                ThemeTokens.Color.annotationMarker3,
+                ThemeTokens.Color.annotationMarker4,
+                ThemeTokens.Color.annotationMarker5,
+                ThemeTokens.Color.annotationMarker6,
+                ThemeTokens.Color.annotationMarker7,
+                ThemeTokens.Color.annotationMarker8,
+                ThemeTokens.Color.annotationMarker9,
+                ThemeTokens.Color.annotationMarker10
+            ]
+        }
+
+        /// The circle fill for a 1-based marker index.
+        public func numberColor(for index: Int) -> UIColor {
+            guard !numberPalette.isEmpty else { return numberFill }
+            let slot = max(index, 1) - 1
+            return numberPalette[slot % numberPalette.count]
+        }
 
         /// The fallback a host gets for never setting one: system fonts on
-        /// light paper, the same red number circle the editor draws.
+        /// light paper, distinct per-number marker colours.
         public static var `default`: Style {
             Style(
                 titleFont: .systemFont(ofSize: 13, weight: .semibold),
                 bodyFont: .systemFont(ofSize: 15),
-                numberFont: .systemFont(ofSize: 15, weight: .bold),
+                numberFont: .systemFont(ofSize: 12.5, weight: .bold),
                 paper: ThemeTokens.Color.cardBackground,
                 ink: ThemeTokens.Color.text,
                 secondary: ThemeTokens.Color.textSecondary,
-                numberFill: ThemeTokens.Color.error,
-                numberInk: ThemeTokens.Color.cardBackground,
+                numberFill: ThemeTokens.Color.annotationMarker1,
+                numberInk: ThemeTokens.Color.textOnColor,
                 rule: ThemeTokens.Color.border,
-                title: "Notes"
+                title: "Notes",
+                numberPalette: defaultNumberPalette
             )
         }
     }
@@ -67,18 +97,22 @@ public struct WebCaptureNotesComposer {
         /// Space between the title block and the first row.
         public let listTopInset: CGFloat
         public let lineHeight: CGFloat
+        /// Vertical gap between consecutive note rows so adjacent number
+        /// badges never touch or overlap.
+        public let rowSpacing: CGFloat
         public let bottomInset: CGFloat
         public let numberRadius: CGFloat
         public let textInset: CGFloat
         public let maxLines: Int
 
-        public init(sideInset: CGFloat = 18, titleHeight: CGFloat = 44, listTopInset: CGFloat = 8, lineHeight: CGFloat = 28,
-                    bottomInset: CGFloat = 18, numberRadius: CGFloat = 15,
-                    textInset: CGFloat = 52, maxLines: Int = 2) {
+        public init(sideInset: CGFloat = 18, titleHeight: CGFloat = 42, listTopInset: CGFloat = 12, lineHeight: CGFloat = 24,
+                    rowSpacing: CGFloat = 10, bottomInset: CGFloat = 18, numberRadius: CGFloat = 11,
+                    textInset: CGFloat = 48, maxLines: Int = 2) {
             self.sideInset = sideInset
             self.titleHeight = titleHeight
             self.listTopInset = listTopInset
             self.lineHeight = lineHeight
+            self.rowSpacing = rowSpacing
             self.bottomInset = bottomInset
             self.numberRadius = numberRadius
             self.textInset = textInset
@@ -143,7 +177,9 @@ public struct WebCaptureNotesComposer {
             return Row(note: note, text: text, lines: fitted.lines, textHeight: fitted.height,
                        height: max(CGFloat(fitted.lines) * metrics.lineHeight, fitted.height))
         }
-        return Layout(rows: rows, listHeight: rows.reduce(0) { $0 + $1.height })
+        let totalRows = rows.reduce(0) { $0 + $1.height }
+        let totalSpacing = CGFloat(max(0, rows.count - 1)) * metrics.rowSpacing
+        return Layout(rows: rows, listHeight: totalRows + totalSpacing)
     }
 
     private func compose(_ image: UIImage, layout: Layout) -> UIImage {
@@ -169,7 +205,7 @@ public struct WebCaptureNotesComposer {
             var rowTop = listTop
             for row in layout.rows {
                 let centre = CGPoint(x: metrics.sideInset + metrics.numberRadius, y: rowTop + row.height / 2)
-                style.numberFill.setFill()
+                style.numberColor(for: row.note.index).setFill()
                 context.cgContext.fillEllipse(in: CGRect(x: centre.x - metrics.numberRadius, y: centre.y - metrics.numberRadius,
                                                          width: metrics.numberRadius * 2, height: metrics.numberRadius * 2))
                 let number = String(row.note.index) as NSString
@@ -180,7 +216,7 @@ public struct WebCaptureNotesComposer {
                                       width: textWidth, height: row.textHeight)
                 NSAttributedString(string: row.text, attributes: [.font: style.bodyFont, .foregroundColor: style.ink])
                     .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-                rowTop += row.height
+                rowTop += row.height + metrics.rowSpacing
             }
         }
     }

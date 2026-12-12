@@ -47,7 +47,17 @@
       "annotationMark": "#FF453A",
       "annotationSelection": "#FFD60A",
       "annotationAccent": "#0A84FF",
-      "annotationGlass": "rgba(40,44,56,0.42)"
+      "annotationGlass": "rgba(40,44,56,0.42)",
+      "annotationMarker1": "#FF453A",
+      "annotationMarker2": "#2563EB",
+      "annotationMarker3": "#16A34A",
+      "annotationMarker4": "#EA580C",
+      "annotationMarker5": "#9333EA",
+      "annotationMarker6": "#0D9488",
+      "annotationMarker7": "#DB2777",
+      "annotationMarker8": "#4F46E5",
+      "annotationMarker9": "#B45309",
+      "annotationMarker10": "#475569"
     },
     "dark": {
       "background": "#0F1117",
@@ -84,7 +94,17 @@
       "annotationMark": "#FF453A",
       "annotationSelection": "#FFD60A",
       "annotationAccent": "#0A84FF",
-      "annotationGlass": "rgba(40,44,56,0.42)"
+      "annotationGlass": "rgba(40,44,56,0.42)",
+      "annotationMarker1": "#FF453A",
+      "annotationMarker2": "#2563EB",
+      "annotationMarker3": "#16A34A",
+      "annotationMarker4": "#EA580C",
+      "annotationMarker5": "#9333EA",
+      "annotationMarker6": "#0D9488",
+      "annotationMarker7": "#DB2777",
+      "annotationMarker8": "#4F46E5",
+      "annotationMarker9": "#B45309",
+      "annotationMarker10": "#475569"
     },
     "compatibility": {
       "divider": { "ref": "separator" },
