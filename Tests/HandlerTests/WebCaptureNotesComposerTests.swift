@@ -80,16 +80,27 @@ final class WebCaptureNotesComposerTests: XCTestCase {
         let metrics = composer.metrics
         let merged = try XCTUnwrap(composer.compose(image, notes: notes))
         let expected = CGFloat(image.size.height) + metrics.titleHeight + metrics.listTopInset
-            + 2 * metrics.lineHeight + metrics.bottomInset
+            + 2 * metrics.lineHeight + metrics.rowSpacing + metrics.bottomInset
         XCTAssertEqual(merged.size.height, expected, accuracy: 0.001, "the empty note takes no row")
 
-        // Row 1 is the first note (index 1, sorted): its circle sits left of
-        // the text, 15pt from the side, centred on the first row.
-        let rowCentre = Int(CGFloat(image.size.height) + metrics.titleHeight + metrics.listTopInset + metrics.lineHeight / 2)
+        // Row 1 (index 1) and Row 2 (index 3) keep distinct colours and clear
+        // white paper between their circles so adjacent badges never touch.
+        let listTop = CGFloat(image.size.height) + metrics.titleHeight + metrics.listTopInset
+        let row1Centre = Int(listTop + metrics.lineHeight / 2)
+        let row2Centre = Int(listTop + metrics.lineHeight + metrics.rowSpacing + metrics.lineHeight / 2)
+        let midGapY = (row1Centre + row2Centre) / 2
+        let badgeX = Int(metrics.sideInset + metrics.numberRadius)
         let mergedPixels = rgba(merged)
-        let circle = pixel(mergedPixels, x: Int(metrics.sideInset + metrics.numberRadius), y: rowCentre + 12)
-        XCTAssertEqual(Array(circle.prefix(3)), [220, 38, 38], "the number circle is ThemeTokens.Color.error")
-        let paper = pixel(mergedPixels, x: Int(image.size.width) - 4, y: rowCentre)
+
+        let badge1 = pixel(mergedPixels, x: badgeX, y: row1Centre + Int(metrics.numberRadius) - 3)
+        let badge3 = pixel(mergedPixels, x: badgeX, y: row2Centre + Int(metrics.numberRadius) - 3)
+        XCTAssertEqual(Array(badge1.prefix(3)), [255, 69, 58], "index 1 uses annotationMarker1 red")
+        XCTAssertEqual(Array(badge3.prefix(3)), [22, 163, 74], "index 3 uses annotationMarker3 green")
+        XCTAssertNotEqual(Array(badge1.prefix(3)), Array(badge3.prefix(3)), "each index gets a distinct colour")
+        let between = pixel(mergedPixels, x: badgeX, y: midGapY)
+        XCTAssertEqual(Array(between.prefix(3)), [255, 255, 255], "clear paper between adjacent badges")
+
+        let paper = pixel(mergedPixels, x: Int(image.size.width) - 4, y: row1Centre)
         XCTAssertEqual(Array(paper.prefix(3)), [255, 255, 255], "the list is on light paper")
         let picturePixel = pixel(mergedPixels, x: 200, y: 100)
         XCTAssertEqual(picturePixel[2], 230, accuracy: 6, "the picture is untouched above the notes")
