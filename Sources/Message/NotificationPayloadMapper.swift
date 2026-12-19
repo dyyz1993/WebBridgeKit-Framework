@@ -26,10 +26,15 @@ public enum NotificationPayloadMapper {
         }
     }
 
+    /// - Parameter deliveredAt: When the system says the push reached this
+    ///   device (`UNNotification.date`). An extension record carries its own
+    ///   delivery time, so only a payload without either source is stamped
+    ///   "now" — a replay must not look newer than it is.
     public static func makePayload(
         identifier: String,
         userInfo: [AnyHashable: Any],
-        fallbacks: ContentFallbacks = ContentFallbacks()
+        fallbacks: ContentFallbacks = ContentFallbacks(),
+        deliveredAt: Date? = nil
     ) -> MessagePayload {
         let aps = userInfo["aps"] as? [String: Any]
         let rawMarkdown = userInfo["markdown"] as? String
@@ -100,8 +105,20 @@ public enum NotificationPayloadMapper {
                 rawValue: (userInfo["presentation"] as? String ?? "").lowercased()
             ),
             approval: notificationApproval(userInfo["approval"]),
-            userInfo: stringUserInfo
+            userInfo: stringUserInfo,
+            createdAt: deliveredAt ?? recordedDeliveryDate(userInfo) ?? Date()
         )
+    }
+
+    /// Delivery time the notification extension wrote next to a background
+    /// push. `wbkDeliveredAtMs` is what current extensions record; the
+    /// whole-second `timestamp` is what records left behind by earlier builds
+    /// still carry.
+    private static func recordedDeliveryDate(_ userInfo: [AnyHashable: Any]) -> Date? {
+        if let milliseconds = notificationDouble(userInfo["wbkDeliveredAtMs"]) {
+            return Date(timeIntervalSince1970: milliseconds / 1000)
+        }
+        return notificationDouble(userInfo["timestamp"]).map { Date(timeIntervalSince1970: $0) }
     }
 
     private static func notificationApproval(_ value: Any?) -> MessageApproval? {
