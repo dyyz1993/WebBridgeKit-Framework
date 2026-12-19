@@ -60,6 +60,50 @@ final class MessageEngineTests: XCTestCase {
         XCTAssertEqual(messages[0].payload.title, "Test")
     }
 
+    /// A push that arrived while the app was closed is replayed later from an
+    /// extension record: it must land on its arrival time, not on the import.
+    func testReceiveStampsPayloadCreationTimeAsReceivedAt() async throws {
+        let arrivedAt = Date().addingTimeInterval(-3600)
+        let payload = MessagePayload(
+            id: "replayed-1",
+            title: "Queued",
+            body: "Arrived an hour ago",
+            channel: "apns",
+            createdAt: arrivedAt
+        )
+
+        try await engine.receive(payload)
+
+        let messages = await engine.getMessages()
+        XCTAssertEqual(messages.first?.receivedAt, arrivedAt)
+    }
+
+    /// Arriving again (state update, duplicate delivery) must not rewrite
+    /// the original receive time.
+    func testReceivingAgainKeepsOriginalReceivedAt() async throws {
+        let arrivedAt = Date().addingTimeInterval(-3600)
+        try await engine.receive(MessagePayload(
+            id: "replayed-2",
+            title: "Queued",
+            body: "First",
+            channel: "apns",
+            createdAt: arrivedAt
+        ))
+
+        try await engine.receive(MessagePayload(
+            id: "replayed-2",
+            title: "Queued",
+            body: "Updated",
+            channel: "apns",
+            createdAt: Date().addingTimeInterval(-1800)
+        ))
+
+        let messages = await engine.getMessages()
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages.first?.receivedAt, arrivedAt)
+        XCTAssertEqual(messages.first?.payload.body, "Updated")
+    }
+
     /// qr 示例（contentType=qr + qrPayload 自定义 scheme）必须能正常入箱，
     /// 用于回归「全部 API 示例」中扫码登录示例收不到消息的问题。
     func testReceiveQRContentMessage() async throws {

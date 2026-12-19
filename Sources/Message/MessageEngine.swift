@@ -217,7 +217,9 @@ public actor MessageEngine: MessageEngineProtocol {
             payload: payload,
             isRead: existingMessage?.isRead ?? false,
             readAt: existingMessage?.readAt,
-            receivedAt: existingMessage?.receivedAt ?? Date(),
+            // A replayed push (extension record, late banner tap) already
+            // knows when it arrived; only a first-hand delivery is "now".
+            receivedAt: existingMessage?.receivedAt ?? payload.createdAt,
             bodyType: bodyType
         )
         try await store.save(storedMessage)

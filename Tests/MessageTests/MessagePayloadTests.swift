@@ -303,6 +303,55 @@ final class MessagePayloadTests: XCTestCase {
         XCTAssertTrue(payload.hasNativeApprovalActions)
     }
 
+    // MARK: - Delivery time
+
+    func testMapperRestoresDeliveryTimeRecordedByExtension() {
+        let deliveredAt = Date(timeIntervalSince1970: 1_700_000_000.25)
+        let userInfo: [AnyHashable: Any] = [
+            "messageId": "pending-1",
+            "title": "Queued",
+            "body": "Arrived while the app was closed",
+            "wbkDeliveredAtMs": Int(deliveredAt.timeIntervalSince1970 * 1000)
+        ]
+
+        let payload = NotificationPayloadMapper.makePayload(identifier: "msg-1.plist", userInfo: userInfo)
+
+        XCTAssertEqual(payload.createdAt.timeIntervalSince1970, deliveredAt.timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testMapperReadsLegacyWholeSecondTimestamp() {
+        let userInfo: [AnyHashable: Any] = ["messageId": "pending-1", "timestamp": 1_700_000_000]
+
+        let payload = NotificationPayloadMapper.makePayload(identifier: "msg-1.plist", userInfo: userInfo)
+
+        XCTAssertEqual(payload.createdAt, Date(timeIntervalSince1970: 1_700_000_000))
+    }
+
+    func testMapperPrefersSystemDeliveryDateOverExtensionRecord() {
+        let notificationDate = Date(timeIntervalSince1970: 1_700_000_500)
+        let userInfo: [AnyHashable: Any] = ["messageId": "tapped-1", "wbkDeliveredAtMs": 1_700_000_000_000]
+
+        let payload = NotificationPayloadMapper.makePayload(
+            identifier: "tapped-1",
+            userInfo: userInfo,
+            deliveredAt: notificationDate
+        )
+
+        XCTAssertEqual(payload.createdAt, notificationDate)
+    }
+
+    func testMapperStampsFirstHandDeliveryAsNow() {
+        let before = Date()
+
+        let payload = NotificationPayloadMapper.makePayload(
+            identifier: "live-1",
+            userInfo: ["messageId": "live-1", "title": "Live", "body": "Body"]
+        )
+
+        XCTAssertGreaterThanOrEqual(payload.createdAt, before)
+        XCTAssertLessThanOrEqual(payload.createdAt, Date())
+    }
+
     func testTTLDeterminesExpirationWhenNoExplicitDateExists() {
         let createdAt = Date(timeIntervalSince1970: 1_000)
         let payload = MessagePayload(
