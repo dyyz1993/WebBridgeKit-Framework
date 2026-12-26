@@ -18,7 +18,7 @@ final class ThemeButtonTests: XCTestCase {
         let button = ThemeButton(frame: CGRect(x: 0, y: 0, width: 120, height: 44))
         XCTAssertNotNil(button)
         XCTAssertEqual(button.style, .primary, "Default style should be primary")
-        XCTAssertEqual(button.layer.cornerRadius, ThemeCornerRadius.default.md)
+        XCTAssertEqual(button.layer.cornerRadius, ThemeTokens.ComponentContract.Button.cornerRadius)
     }
 
     func testInitializationWithZeroFrame() {
@@ -35,7 +35,7 @@ final class ThemeButtonTests: XCTestCase {
 
         XCTAssertEqual(button.style, .primary)
         assertColorsEqual(button.backgroundColor, ThemeTokens.Color.primary)
-        XCTAssertEqual(button.titleColor(for: .normal), .white)
+        assertColorsEqual(button.titleColor(for: .normal), ThemeTokens.Color.textOnColor)
         XCTAssertEqual(button.layer.borderWidth, 0, "Primary style should have no border")
     }
 
@@ -178,12 +178,12 @@ final class ThemeButtonTests: XCTestCase {
 
     func testCornerRadiusOnInitialization() {
         let button = ThemeButton(frame: .zero)
-        XCTAssertEqual(button.layer.cornerRadius, ThemeCornerRadius.default.md)
+        XCTAssertEqual(button.layer.cornerRadius, ThemeTokens.ComponentContract.Button.cornerRadius)
     }
 
     func testCornerRadiusMatchesTheme() {
         let button = ThemeButton(frame: .zero)
-        XCTAssertEqual(button.layer.cornerRadius, ThemeCornerRadius.default.md)
+        XCTAssertEqual(button.layer.cornerRadius, ThemeTokens.ComponentContract.Button.cornerRadius)
     }
 
     // MARK: - Font Configuration
@@ -208,7 +208,7 @@ final class ThemeButtonTests: XCTestCase {
     func testPrimaryStyleTextColor() {
         let button = ThemeButton(frame: .zero)
         button.configure(title: "Test", style: .primary)
-        XCTAssertEqual(button.titleColor(for: .normal), .white)
+        assertColorsEqual(button.titleColor(for: .normal), ThemeTokens.Color.textOnColor)
     }
 
     func testSecondaryStyleTextColor() {
@@ -286,7 +286,7 @@ final class ThemeButtonTests: XCTestCase {
 
         button.style = .primary
         assertColorsEqual(button.backgroundColor, ThemeTokens.Color.primary)
-        XCTAssertEqual(button.titleColor(for: .normal), .white)
+        assertColorsEqual(button.titleColor(for: .normal), ThemeTokens.Color.textOnColor)
         XCTAssertEqual(button.layer.borderWidth, 0)
     }
 
@@ -343,7 +343,7 @@ final class ThemeButtonTests: XCTestCase {
 
     func testButtonUsesThemeCornerRadius() {
         let button = ThemeButton(frame: .zero)
-        XCTAssertEqual(button.layer.cornerRadius, ThemeCornerRadius.default.md)
+        XCTAssertEqual(button.layer.cornerRadius, ThemeTokens.ComponentContract.Button.cornerRadius)
     }
 
     func testButtonPrimaryColorMatchesTheme() {
