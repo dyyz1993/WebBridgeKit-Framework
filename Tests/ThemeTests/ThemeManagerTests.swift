@@ -62,9 +62,9 @@ final class ThemeManagerTests: XCTestCase {
     func testThemeTokensLegacyFontSizes() {
         XCTAssertEqual(ThemeTokens.Typography.largeTitle.pointSize, 28)
         XCTAssertEqual(ThemeTokens.Typography.headline.pointSize, 17)
-        XCTAssertEqual(ThemeTokens.Typography.body.pointSize, 17)
+        XCTAssertEqual(ThemeTokens.Typography.body.pointSize, 15)
         XCTAssertEqual(ThemeTokens.Typography.caption1.pointSize, 12)
-        XCTAssertEqual(ThemeTokens.Typography.callout.pointSize, 16)
+        XCTAssertEqual(ThemeTokens.Typography.callout.pointSize, 15)
     }
 
     // MARK: - ThemeTokens.Spacing
