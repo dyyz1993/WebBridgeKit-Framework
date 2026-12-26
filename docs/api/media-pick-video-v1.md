@@ -17,16 +17,18 @@ const pick = caps.data?.actions?.pickVideo
 //   protocol: '1',
 //   maxCount: 1,
 //   formats: ['mp4'],
-//   presets: ['highest', '1080p', '720p']
+//   presets: ['highest', 'p1080', 'p720']
 // }
 ```
 
 ## 调用
 
+新页面应使用能力查询返回的 `highest`、`p1080` 或 `p720`。解析器也接受旧版接口文档中的 `1080p` 与 `720p`，它们分别对应 `p1080` 和 `p720`。
+
 ```js
 const result = await BarkBridge.call('pickVideo', {
   source: 'library',
-  preset: '1080p',
+  preset: 'p1080',
   maxFPS: 30,
   trimStart: 0,
   trimDuration: 60,
