@@ -39,7 +39,19 @@ jobs:
             fi
           fi
           python3 - <<'PY'
-          import re
+          import re,zipfile,os
+          if os.path.isfile('all.zip'):
+              with zipfile.ZipFile('all.zip') as z:
+                  for fn in z.namelist():
+                      if fn.endswith("Prepare hosted Xcode toolchain.txt"):
+                          lines=z.read(fn).decode(errors="replace").splitlines()
+                          summary=[]
+                          for row in lines:
+                              line=re.sub(r'\x1b\[[0-9;]+m','',row[28:])
+                              if re.search(r'(?i)token|password|secret|https?://|credential|api.key|auth|env:',line): continue
+                              if re.search(r'(?i)brew|xcodegen|xcode |simctl|iOS|build|ripgrep|rust|make|install|==>|error|unavailable|download|cancellation',line):
+                                  summary.append(re.sub('[^a-zA-Z0-9 ._-]','',line)[:110])
+                          print("::notice::Setup diagnostics",len(lines),summary[-12:])
           text=open('run.log',errors='replace').read()
           print('::notice::Job log length',len(text))
           installations=[]
