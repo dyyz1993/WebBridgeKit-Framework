@@ -14,7 +14,7 @@ see "Pull Request Process" below.
 `Drel` product target (source directory `SuperApp/`), the `Server/` backend,
 `NotificationServiceExtension`, and `SuperAppUITests/`. Do **not** look for a
 `SuperApp` scheme here — this repo has none. Some legacy scripts still mention
-`SuperApp` (see "Known monorepo leftovers" below); the gates listed in this
+`SuperApp` (see "Standalone smoke checks" below); the gates listed in this
 guide are the ones that work against the framework alone.
 
 ## Development Environment Setup
@@ -85,15 +85,18 @@ xcodebuild build \
 
 These are exactly the two build steps CI runs (`.github/workflows/ci.yml`).
 
-### Known monorepo leftovers
+### Standalone smoke checks
 
-The following still reference the old monorepo `SuperApp` scheme/target and
-will not work against this repo alone; use the gates and commands in this
-guide instead until they are cleaned up:
+After setup, run `./run_tests.sh smoke` to build both schemes above.
+`bash scripts/verify-build.sh` remains a build-only entry point.
+`./run_tests.sh test` runs CacheTests by default. Select the affected suite
+with `TEST_SCHEME=MessageTests ./run_tests.sh test`. Set `TEST_DESTINATION`
+to choose a particular simulator. The runner reuses DerivedData.
 
-- `scripts/verify-build.sh` (builds `-scheme SuperApp`)
-- `./run_tests.sh` (`smoke`/`test` subcommands route through it)
-- `tools/run-cache-regression.sh` UI portion (runs `SuperAppUITests/CacheDashboardTests`)
+Only the explicit `services` subcommand invokes the legacy fixture scripts.
+The UI portion of `tools/run-cache-regression.sh` still needs the product app.
+Run `bash scripts/test-sdk-runner.sh` on Linux or macOS to check command
+routing with stubs. Real simulator results require Xcode.
 
 ## Testing Requirements
 
