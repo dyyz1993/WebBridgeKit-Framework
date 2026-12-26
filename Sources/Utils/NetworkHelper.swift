@@ -12,19 +12,18 @@ public final class NetworkHelper {
 
     // MARK: - Singleton
 
-    public static let shared = NetworkHelper()
-
-    private init() {}
-
-    // MARK: - Properties
-
-    /// URLSession with configured timeout settings
-    private lazy var urlSession: URLSession = {
+    public static let shared: NetworkHelper = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 10.0
         configuration.timeoutIntervalForResource = 30.0
-        return URLSession(configuration: configuration)
+        return NetworkHelper(urlSession: URLSession(configuration: configuration))
     }()
+
+    private let urlSession: URLSession
+
+    init(urlSession: URLSession) {
+        self.urlSession = urlSession
+    }
 
     // MARK: - Public Methods
 
