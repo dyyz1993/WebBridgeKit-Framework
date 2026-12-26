@@ -78,10 +78,7 @@ cleanup() {
     xcrun simctl delete "$udid" || true
 }
 trap cleanup EXIT
-python3 - "$udid" <<'PY'
-import subprocess, sys
-subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=300, check=True)
-PY
+python3 "$(dirname "${BASH_SOURCE[0]}")/boot-simulator.py" "$udid"
 destination="platform=iOS Simulator,id=$udid"
 for scheme in CoreTests ServicesTests HandlerTests-Part1 CacheTests ModelsTests ViewModelTests \
     BridgeTests MessageTests HandlerTests-Part2 UtilsTests CommandParserTests WebSocketTests \
