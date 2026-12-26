@@ -54,6 +54,21 @@ jobs:
                           print("::notice::Setup diagnostics",len(lines),summary[-12:])
           text=open('run.log',errors='replace').read()
           print('::notice::Job log length',len(text))
+          runtime_lines=[]
+          simulator=[]
+          dedup=set()
+          for line in text.splitlines():
+              line=re.sub(r'\x1b\[[0-9;]+m','',line)
+              if re.search(r'(?i)token|password|secret|https?://|credential|api.key|auth|env:|echo |print\(',line): continue
+              if re.search(r'iOS \d+\.\d+ .*CoreSimulator.SimRuntime',line):
+                  runtime_lines.append(re.sub(r'[^a-zA-Z0-9. _()-]','',line[28:])[:105])
+              if re.search(r'No (installed|compatible)|Could not create|Failed to create|not available|TimeoutExpired|CalledProcessError|timed out after|Unable to boot|bootstatus|Booting|Waiting on|Status=|Simulator failed|Cannot boot|Device cannot|succeeded$|invalid device|error was encountered|runtime profile|No space left|not supported|Invalid platform|[a-zA-Z]Error:|not installed|Finished|exited with non-zero',line,flags=re.I):
+                  safe=re.sub(r'[^a-zA-Z0-9. _(),/\[\]-]',' ',line[28:])[:198]
+                  if safe in dedup:continue
+                  dedup.add(safe)
+                  simulator.append(line[11:19]+' '+safe)
+          if runtime_lines:print('::notice::Runtimes',runtime_lines[-5:])
+          print('::notice::Simulator observations',simulator[-14:])
           installations=[]
           for line in text.splitlines():
               step=re.search(r'==> ((?:Installing|Fetching|Building|Pouring) [a-zA-Z0-9 ._+/@:-]+|cmake --build [a-zA-Z0-9 ./_-]+|swift build [a-zA-Z0-9 ./_-]+|cargo build [a-zA-Z0-9 ./_-]+|make\b[a-zA-Z0-9 ./_-]*)',line)
@@ -86,7 +101,7 @@ jobs:
                   failures=obj.get("testFailures") or []
                   for item in failures:
                       key=str(item.get('testIdentifierString') or item.get('testName') or '')
-                      if not re.search(r'ImmersiveScript|AnnotatedEditor|Theme|DrelSmoke|DrelTests|IconTest',key):continue
+                      if not re.search(r'[Tt]est',key):continue
                       safe=re.sub(r'[^A-Za-z0-9 _.,()/\[\]-]','',key)[:140]
                       reason=re.sub(r'[^A-Za-z0-9 _.,()/\[\]-]',' ',str(item.get('failureText','')))[:230]
                       print('::notice::Case',safe,reason)
