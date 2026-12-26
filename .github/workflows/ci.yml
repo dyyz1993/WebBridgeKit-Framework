@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  pull_request:
   workflow_dispatch:
   push:
     branches: [main, master, develop]
@@ -14,23 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CI_START_TIME: ${{ github.event.head_commit.timestamp }}
-  XCODE_VERSION: '27.2'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
 
 jobs:
   # ─── Job 1: SwiftLint ───────────────────────────────────────────
   swiftlint:
     name: SwiftLint
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 10
+    runs-on: macos-26
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Report the hosted toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Cache Homebrew
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -40,28 +40,28 @@ jobs:
 
       - name: Run SwiftLint
         run: |
-          brew install swiftlint
+          command -v swiftlint || brew install swiftlint
           swiftlint lint --config .swiftlint.yml --reporter github-actions-logging Sources/ AppTemplate/Sources/
 
   # ─── Job 2: Build ───────────────────────────────────────────────
   build:
     name: Build
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 30
+    runs-on: macos-26
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The shell verification gates (deliverable boundaries, template gate,
       # design lint) rely on ripgrep, which is not preinstalled on the
-      # macos-15 runner image.
+      # hosted runner image.
       - name: Install ripgrep
-        run: brew install ripgrep
+        run: command -v rg || brew install ripgrep
 
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Report the hosted toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Setup Project
         uses: ./.github/actions/setup-project
@@ -72,6 +72,7 @@ jobs:
       - name: Build WebBridgeKit framework
         run: |
           set -o pipefail
+          mkdir -p build
           xcodebuild build \
             -workspace WebBridgeKit.xcworkspace \
             -scheme WebBridgeKit \
@@ -87,6 +88,7 @@ jobs:
       - name: Build AppTemplate starter
         run: |
           set -o pipefail
+          mkdir -p build
           xcodebuild build \
             -workspace WebBridgeKit.xcworkspace \
             -scheme AppTemplate \
@@ -110,12 +112,12 @@ jobs:
             build/AppTemplateBuildResults.xcresult
           retention-days: 7
 
-  # ─── Job 3-5: Unit Tests (3 groups, was 11 individual) ─────────
+  # ─── Unit Tests (4 independent groups) ─────────
   unit-tests:
     name: Unit Tests (${{ matrix.group.name }})
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 30
+    runs-on: macos-26
+    timeout-minutes: 75
     needs: build
     strategy:
       fail-fast: false
@@ -144,6 +146,7 @@ jobs:
               AITests
               InfrastructureTests
               BaseTests
+              ThemeTests
               ExtensionsTests
               ManagersTests
               ViewModelTests
@@ -151,10 +154,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Report the hosted toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Setup Project
         uses: ./.github/actions/setup-project
