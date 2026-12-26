@@ -402,7 +402,7 @@ final class WebBrowserParamsTests: XCTestCase {
         XCTAssertEqual(params.showCloseButton, true)
         XCTAssertEqual(params.hideNavigationBar, false)
         XCTAssertEqual(params.hideStatusBar, false)
-        XCTAssertEqual(params.hideTabBar, false)
+        XCTAssertTrue(params.hideTabBar)
         XCTAssertEqual(params.disableSwipeBack, false)
         XCTAssertEqual(params.allowJavaScriptClose, true)
         XCTAssertNil(params.customTitle)
@@ -413,6 +413,15 @@ final class WebBrowserParamsTests: XCTestCase {
     func testDefaultStaticProperty() {
         let params = WebBrowserParams.default
         XCTAssertEqual(params.displayMode, .normal)
+        XCTAssertTrue(params.hideTabBar)
+    }
+
+    func testNormalModeCanExplicitlyKeepTheTabBar() throws {
+        XCTAssertFalse(WebBrowserParams(hideTabBar: false).hideTabBar)
+        let regular = try XCTUnwrap(URL(string: "https://example.com"))
+        let visible = try XCTUnwrap(URL(string: "https://example.com?hidetabbar=false"))
+        XCTAssertTrue(WebBrowserParams.from(url: regular).hideTabBar)
+        XCTAssertFalse(WebBrowserParams.from(url: visible).hideTabBar)
     }
 
     // MARK: - Custom Initialization

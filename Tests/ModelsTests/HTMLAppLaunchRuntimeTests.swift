@@ -148,7 +148,18 @@ final class HTMLAppLaunchRuntimeTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("HTMLAppLaunchPackageTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let digest = String(repeating: "a", count: 64)
+        let appID = "com.example.chat"
+        let entry = Data("<html></html>".utf8)
+        let descriptor = HTMLAppOfflinePackageManifest(
+            appID: appID, version: "7", entrypoint: "index.html",
+            files: [HTMLAppOfflinePackageFile(
+                path: "index.html", url: "https://chat.example.com/index.html",
+                sha256: HTMLAppOfflinePackageLocator.sha256(entry),
+                size: Int64(entry.count), mimeType: "text/html"
+            )]
+        )
+        let descriptorBytes = try JSONEncoder().encode(descriptor)
+        let digest = HTMLAppOfflinePackageLocator.sha256(descriptorBytes)
         let cache = HTMLAppCachePolicy(
             strategy: .manifest,
             version: "7",
@@ -156,7 +167,7 @@ final class HTMLAppLaunchRuntimeTests: XCTestCase {
             resourceManifestURL: "https://chat.example.com/offline/manifest.json",
             resourceManifestSHA256: digest
         )
-        let app = manifest(cache: cache)
+        let app = manifest(appID: appID, cache: cache)
         let directoryName = "installed-v7"
         let metadata = InstalledHTMLAppPackage(
             appID: app.appID,
@@ -169,9 +180,13 @@ final class HTMLAppLaunchRuntimeTests: XCTestCase {
         let appDirectory = root.appendingPathComponent(sha256(app.appID))
         let packageDirectory = appDirectory.appendingPathComponent("versions/\(directoryName)")
         try FileManager.default.createDirectory(at: packageDirectory, withIntermediateDirectories: true)
-        try Data("<html></html>".utf8).write(to: packageDirectory.appendingPathComponent("index.html"))
-        try JSONEncoder().encode(metadata).write(to: packageDirectory.appendingPathComponent("package.json"))
-        try JSONEncoder().encode(metadata).write(to: appDirectory.appendingPathComponent("current.json"))
+        try entry.write(to: packageDirectory.appendingPathComponent("index.html"))
+        let resourceURL = packageDirectory.appendingPathComponent(HTMLAppOfflinePackageLocator.resourceDescriptorFilename)
+        try descriptorBytes.write(to: resourceURL)
+        try descriptorBytes.write(to: packageDirectory.appendingPathComponent("package.json"))
+        let encoded = try JSONEncoder().encode(metadata)
+        try encoded.write(to: appDirectory.appendingPathComponent("current.json"))
+        try encoded.write(to: appDirectory.appendingPathComponent("installed.json"))
 
         let storage = MemoryStorage()
         let registry = HTMLAppTrustRegistry(storage: storage)
@@ -193,6 +208,11 @@ final class HTMLAppLaunchRuntimeTests: XCTestCase {
                 .value,
             "/approvals/request-9"
         )
+
+        try Data("modified".utf8).write(to: resourceURL)
+        let rejected = try resolver.resolve(appID: app.appID, route: "/approvals/request-9")
+        XCTAssertEqual(rejected.offlineMode, .partial)
+        XCTAssertFalse(rejected.loaderURL.isFileURL)
     }
 
     func testLegacyPersistentManifestWithoutDigestRemainsPartial() throws {
