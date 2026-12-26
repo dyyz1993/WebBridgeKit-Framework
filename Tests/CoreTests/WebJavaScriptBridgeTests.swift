@@ -206,12 +206,18 @@ final class WebJavaScriptBridgeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let storage = MemoryStorage()
         let registry = HTMLAppTrustRegistry(storage: storage)
+        let entryBytes = Data("<html></html>".utf8)
         let otherBytes = Data("<html>second</html>".utf8)
         let otherDigest = SHA256.hash(data: otherBytes).map { String(format: "%02x", $0) }.joined()
         let descriptor = HTMLAppOfflinePackageManifest(appID: "com.example.offline-query", version: "7",
-            entrypoint: "index.html", files: [HTMLAppOfflinePackageFile(path: "other.html",
-                url: "https://bridge.example.com/other.html", sha256: otherDigest,
-                size: Int64(otherBytes.count), mimeType: "text/html")])
+            entrypoint: "index.html", files: [
+                HTMLAppOfflinePackageFile(path: "index.html", url: "https://bridge.example.com/index.html",
+                    sha256: HTMLAppOfflinePackageLocator.sha256(entryBytes),
+                    size: Int64(entryBytes.count), mimeType: "text/html"),
+                HTMLAppOfflinePackageFile(path: "other.html",
+                    url: "https://bridge.example.com/other.html", sha256: otherDigest,
+                    size: Int64(otherBytes.count), mimeType: "text/html")
+            ])
         let descriptorBytes = try JSONEncoder().encode(descriptor)
         let digest = SHA256.hash(data: descriptorBytes).map { String(format: "%02x", $0) }.joined()
         let manifest = HTMLAppManifest(
@@ -228,12 +234,15 @@ final class WebJavaScriptBridgeTests: XCTestCase {
         let dir = appDir.appendingPathComponent("versions/test-v7")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let entrypoint = dir.appendingPathComponent("index.html")
-        try Data("<html></html>".utf8).write(to: entrypoint)
+        try entryBytes.write(to: entrypoint)
         let package = InstalledHTMLAppPackage(appID: manifest.appID, version: "7", entrypoint: "index.html",
             directoryName: "test-v7", resourceManifestSHA256: digest, installedAt: Date())
         let encoded = try JSONEncoder().encode(package)
         try encoded.write(to: appDir.appendingPathComponent("current.json"))
-        try encoded.write(to: dir.appendingPathComponent("package.json"))
+        try encoded.write(to: appDir.appendingPathComponent("installed.json"))
+        // Legacy installs retain the digest-pinned package.json, but have no
+        // verified descriptor for authorizing additional documents.
+        try descriptorBytes.write(to: dir.appendingPathComponent("package.json"))
         let ledger = HTMLAppPermissionLedger(storage: storage)
         let bridge = WebJavaScriptBridge(trustRegistry: registry, permissionLedger: ledger,
             nativeAuthorizationProvider: NativeAuthorizationProvider(),
@@ -265,14 +274,16 @@ final class WebJavaScriptBridgeTests: XCTestCase {
         try otherBytes.write(to: other)
         bridge.updateManagedHTMLAppDocumentURL(other)
         XCTAssertEqual(isDeclared(), false) // legacy package lacks verified descriptor
-        try descriptorBytes.write(to: dir.appendingPathComponent(".drel-verified-resource-manifest"))
+        try descriptorBytes.write(to: dir.appendingPathComponent(HTMLAppOfflinePackageLocator.resourceDescriptorFilename))
         XCTAssertEqual(isDeclared(), true)
         try Data("tampered".utf8).write(to: other)
         XCTAssertEqual(isDeclared(), false)
         bridge.updateManagedHTMLAppDocumentURL(entrypoint)
         let wrongPackage = InstalledHTMLAppPackage(appID: manifest.appID, version: "8", entrypoint: "index.html",
             directoryName: "test-v7", resourceManifestSHA256: digest, installedAt: package.installedAt)
-        try JSONEncoder().encode(wrongPackage).write(to: appDir.appendingPathComponent("current.json"))
+        let wrongVersion = try JSONEncoder().encode(wrongPackage)
+        try wrongVersion.write(to: appDir.appendingPathComponent("installed.json"))
+        try wrongVersion.write(to: appDir.appendingPathComponent("current.json"))
         XCTAssertEqual(isDeclared(), false)
     }
 

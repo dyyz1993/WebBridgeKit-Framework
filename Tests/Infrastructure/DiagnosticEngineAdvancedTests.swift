@@ -166,9 +166,9 @@ final class DiagnosticEngineAdvancedTests: XCTestCase {
 
     func testHealthCheckResultEmoji() {
         let healthy = HealthCheckResult(name: "T", isHealthy: true, message: "")
-        XCTAssertEqual(healthy.emoji, "✅")
+        XCTAssertEqual(healthy.emoji, "[OK]")
 
         let unhealthy = HealthCheckResult(name: "T", isHealthy: false, message: "")
-        XCTAssertEqual(unhealthy.emoji, "❌")
+        XCTAssertEqual(unhealthy.emoji, "[FAIL]")
     }
 }
