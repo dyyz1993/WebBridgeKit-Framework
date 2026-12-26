@@ -251,6 +251,10 @@ jobs:
             echo "🧪 Running: $SCHEME"
             echo "========================================="
 
+            COMMAND=(xcodebuild)
+            if [[ "$SCHEME" == HandlerTests-Part1 ]]; then
+              COMMAND=(python3 tools/ci/with-cache-fixture.py xcodebuild)
+            fi
             ATTEMPT=1
             MAX_ATTEMPTS=2
             SCHEME_OK=false
@@ -259,7 +263,7 @@ jobs:
               echo "  Attempt $ATTEMPT/$MAX_ATTEMPTS for $SCHEME"
 
               set +e
-              xcodebuild test \
+              "${COMMAND[@]}" test \
                 -workspace WebBridgeKit.xcworkspace \
                 -scheme "$SCHEME" \
                 -sdk iphonesimulator \
