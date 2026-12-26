@@ -105,8 +105,7 @@ final class BridgeAuthorization {
             // 的一部分，跨 origin 无法冒领。"page." 前缀防止与网关注册的
             // 真实 appID 冲突。
             guard context.webViewURL() == nil
-                || liveURL == nil
-                || HTMLAppOrigin.canonicalOrigin(forDocumentURL: liveURL!) == origin else {
+                || HTMLAppOrigin.canonicalOrigin(forDocumentURL: documentURL) == origin else {
                 completion(.denied(Self.authorizationError(
                     capability: capability,
                     status: .denied,
@@ -159,7 +158,7 @@ final class BridgeAuthorization {
         let request = HTMLAppCapabilityRequest(
             id: requestID,
             capability: capability,
-            reason: reason?.isEmpty == false ? reason! : "使用\(capability.displayName)完成当前操作",
+            reason: reason.flatMap { $0.isEmpty ? nil : $0 } ?? "使用\(capability.displayName)完成当前操作",
             scope: .once,
             purposeId: managedDeclaration?.purposeId
         )
@@ -454,7 +453,7 @@ enum WBKGateTrace {
         let stamped = "\(Date().timeIntervalSince1970) [WBKGate] \(line)\n"
         if let handle = FileHandle(forWritingAtPath: path) {
             handle.seekToEndOfFile()
-            handle.write(stamped.data(using: .utf8)!)
+            handle.write(Data(stamped.utf8))
             handle.closeFile()
         } else {
             try? stamped.write(toFile: path, atomically: true, encoding: .utf8)
