@@ -158,7 +158,7 @@ final class WebBrowserParamsTests: XCTestCase {
         markup: String,
         inset: Double = 34,
         reportScript: String = WebBrowserParamsTests.probeReportScript
-    ) throws -> [String: Any] {
+    ) async throws -> [String: Any] {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
             source: "window.__drelSafeAreaBottom = \(inset);",
@@ -171,12 +171,11 @@ final class WebBrowserParamsTests: XCTestCase {
             forMainFrameOnly: true
         ))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
-        let loaded = expectation(description: "probe loaded")
-        let navigationProbe = DrelRuntimeNavigationProbe { loaded.fulfill() }
-        webView.navigationDelegate = navigationProbe
-
-        webView.loadHTMLString(markup, baseURL: nil)
-        wait(for: [loaded], timeout: 10)
+        // The first WebContent process can finish loading without delivering
+        // didFinish in time. Wait for this document, never the initial about:blank.
+        let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-fixture>")
+        webView.loadHTMLString(document, baseURL: nil)
+        try await waitForLayoutDocument(in: webView)
 
         let evaluated = expectation(description: "probe evaluated")
         var report: [String: Any]?
@@ -186,11 +185,37 @@ final class WebBrowserParamsTests: XCTestCase {
             evaluationError = error
             evaluated.fulfill()
         }
-        wait(for: [evaluated], timeout: 10)
+        await fulfillment(of: [evaluated], timeout: 10)
 
         XCTAssertNil(evaluationError)
-        withExtendedLifetime(navigationProbe) {}
-        return report ?? [:]
+        return try XCTUnwrap(report)
+    }
+
+    private enum LayoutError: Error {
+        case documentLoadTimedOut
+    }
+
+    @MainActor
+    private func waitForLayoutDocument(in webView: WKWebView) async throws {
+        let ready = "document.readyState === 'complete' && document.documentElement.hasAttribute('data-layout-fixture')"
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        var loaded = false
+        var pending = false
+        var lastError: Error?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            // Keep only one JavaScript request in flight during a cold start.
+            if !pending {
+                pending = true
+                webView.evaluateJavaScript(ready) { value, error in
+                    lastError = error
+                    loaded = (value as? Bool) == true
+                    pending = false
+                }
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if loaded { return }
+        }
+        throw lastError ?? LayoutError.documentLoadTimedOut
     }
 
     private static var probeReportScript: String {
@@ -243,8 +268,8 @@ final class WebBrowserParamsTests: XCTestCase {
     /// that does not scroll: the footer is tagged (not its full-height wrapper,
     /// not its own child), and the child content ends above the indicator.
     @MainActor
-    func testImmersiveScriptLiftsAFlowFooterOnANonScrollingPage() throws {
-        let report = try immersiveProbe(markup: flexFooterDocument)
+    func testImmersiveScriptLiftsAFlowFooterOnANonScrollingPage() async throws {
+        let report = try await immersiveProbe(markup: flexFooterDocument)
         XCTAssertEqual(report["viewportHeight"] as? Int, 700)
         XCTAssertEqual(report["inset"] as? String, "34px")
 
@@ -262,8 +287,8 @@ final class WebBrowserParamsTests: XCTestCase {
 
     /// A bar pinned with `bottom: 0` keeps the 1.4.3 behaviour.
     @MainActor
-    func testImmersiveScriptLiftsAPinnedBar() throws {
-        let report = try immersiveProbe(markup: pinnedBarDocument)
+    func testImmersiveScriptLiftsAPinnedBar() async throws {
+        let report = try await immersiveProbe(markup: pinnedBarDocument)
         let bars = report["bars"] as? [[String: Any]] ?? []
         XCTAssertEqual(bars.count, 1)
         XCTAssertEqual(bars.first?["tagged"] as? Bool, true)
@@ -275,8 +300,8 @@ final class WebBrowserParamsTests: XCTestCase {
     /// under the status bar is not a footer, and absolutely positioned message
     /// controls elsewhere on the page are not bottom bars.
     @MainActor
-    func testImmersiveScriptLeavesASelfPaddedShellAlone() throws {
-        let report = try immersiveProbe(markup: selfPaddedShellDocument, reportScript: Self.selfPaddedReportScript)
+    func testImmersiveScriptLeavesASelfPaddedShellAlone() async throws {
+        let report = try await immersiveProbe(markup: selfPaddedShellDocument, reportScript: Self.selfPaddedReportScript)
         let elements = report["elements"] as? [[String: Any]] ?? []
         XCTAssertEqual(
             elements.map { $0["id"] as? String },
