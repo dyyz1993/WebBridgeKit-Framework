@@ -5,12 +5,19 @@ Brief description of changes.
 ## Verification Commands
 
 ```bash
-bash scripts/services.sh start && bash scripts/services.sh verify
+bash scripts/test-sdk-runner.sh
 swiftlint lint --config .swiftlint.yml --quiet
-xcodebuild build -workspace WebBridgeKit.xcworkspace -scheme SuperApp -sdk iphonesimulator -arch arm64 -derivedDataPath /tmp/wbk-dd
+./run_tests.sh smoke
+TEST_SCHEME=CacheTests ./run_tests.sh test
 # List test schemes run:
 bash scripts/scan-crash-logs.sh
 ```
+
+## Before and after
+
+| Same input or check | Base revision | PR revision | Evidence or limitation |
+|---|---|---|---|
+| | | | |
 
 ## Warnings
 

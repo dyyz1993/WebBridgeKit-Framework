@@ -1,80 +1,80 @@
 #!/bin/bash
 set -euo pipefail
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$(dirname "${BASH_SOURCE[0]}")"
+derived="${DERIVED_DATA_PATH:-/tmp/wbk-dd}"
+workspace=WebBridgeKit.xcworkspace
 
 usage() {
     cat <<'USAGE'
-WebBridgeKit smoke runner
+Usage: ./run_tests.sh [smoke|build|test|services]
+  smoke, build  Build WebBridgeKit and AppTemplate (default).
+  test          Run the SDK unit scheme TEST_SCHEME (default CacheTests).
+  services      Explicitly start and verify legacy fixture services.
 
-Usage:
-  ./run_tests.sh [smoke|services|build|test]
-
-Commands:
-  smoke     Start/verify services and run a simulator build (default)
-  services  Start and verify backend, test HTTP, and prototype services
-  build     Run scripts/verify-build.sh
-  test      Start services and run SuperApp UI tests on a simulator
-
-Environment:
-  DERIVED_DATA_PATH   DerivedData path for build/test (default: /tmp/wbk-dd)
-  LOG_PATH            Build log path for scripts/verify-build.sh
-  TEST_DESTINATION    Optional xcodebuild test destination.
-                      When unset, the first available iPhone simulator is used.
+Set TEST_DESTINATION to select a simulator, or use the first available iPhone.
+Use DERIVED_DATA_PATH for build/test output, LOG_PATH for the build log,
+and BUILD_ARCH to override the simulator build architecture.
 USAGE
 }
 
-run_services() {
-    bash "$PROJECT_ROOT/scripts/services.sh" start
-    bash "$PROJECT_ROOT/scripts/services.sh" verify
+prepare_workspace() {
+    if [[ ! -f WebBridgeKit.xcodeproj/project.pbxproj ]]; then
+        xcodegen generate
+    fi
+    if [[ ! -f "$workspace/contents.xcworkspacedata" ]] ||
+        ! cmp -s Podfile.lock Pods/Manifest.lock ||
+        ! grep -q 'Pods-WebBridgeKit.*xcconfig' WebBridgeKit.xcodeproj/project.pbxproj; then
+        pod install
+    fi
 }
 
 run_build() {
-    bash "$PROJECT_ROOT/scripts/verify-build.sh"
+    local log="${LOG_PATH:-/tmp/wbk-build.log}"
+    local scheme status
+    : > "$log"
+    for scheme in WebBridgeKit AppTemplate; do
+        echo "[verify-build] Building $scheme for iOS Simulator (log: $log)"
+        xcodebuild build -workspace "$workspace" -scheme "$scheme" \
+            -sdk iphonesimulator -arch "${BUILD_ARCH:-$(uname -m)}" \
+            -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO >> "$log" 2>&1 || {
+            status=$?
+            tail -40 "$log"
+            echo "BUILD_EXIT_CODE=$status"
+            exit "$status"
+        }
+    done
+    echo "BUILD_EXIT_CODE=0"
+    echo "WARNINGS=$(grep -c 'warning:' "$log" || true)"
 }
 
 run_tests() {
-    local derived_data_path="${DERIVED_DATA_PATH:-/tmp/wbk-dd}"
     local destination="${TEST_DESTINATION:-}"
-
-    if [ -z "$destination" ]; then
+    if [[ -z "$destination" ]]; then
         local simulator_id
-        simulator_id=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')
-        if [ -z "$simulator_id" ]; then
-            echo "No available iPhone simulator found. Set TEST_DESTINATION manually."
+        simulator_id=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+print(next((d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
+            for d in group if "iPhone" in d.get("deviceTypeIdentifier", "")), ""))')
+        if [[ -z "$simulator_id" ]]; then
+            echo "No available iPhone simulator. Set TEST_DESTINATION manually." >&2
             exit 1
         fi
-        destination="id=$simulator_id"
+        destination="platform=iOS Simulator,id=$simulator_id"
     fi
-
-    xcodebuild test \
-        -workspace "$PROJECT_ROOT/WebBridgeKit.xcworkspace" \
-        -scheme SuperApp \
-        -sdk iphonesimulator \
-        -destination "$destination" \
-        -derivedDataPath "$derived_data_path"
+    xcodebuild test -workspace "$workspace" -scheme "${TEST_SCHEME:-CacheTests}" \
+        -sdk iphonesimulator -destination "$destination" \
+        -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO
 }
 
 case "${1:-smoke}" in
-    smoke)
-        run_services
-        run_build
-        ;;
+    smoke|build) prepare_workspace; run_build ;;
+    test) prepare_workspace; run_tests ;;
     services)
-        run_services
+        bash scripts/services.sh start
+        bash scripts/services.sh verify
         ;;
-    build)
-        run_build
-        ;;
-    test)
-        run_services
-        run_tests
-        ;;
-    -h|--help|help)
-        usage
-        ;;
-    *)
-        usage
-        exit 64
-        ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 64 ;;
 esac
