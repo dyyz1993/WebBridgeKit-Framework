@@ -223,13 +223,18 @@ jobs:
                 CODE_SIGN_IDENTITY="" \
                 CODE_SIGNING_REQUIRED=NO \
                 CODE_SIGNING_ALLOWED=NO \
-                2>&1 | tee "build/test-output-${SCHEME}.log" | xcpretty --color --report junit --output "build/test-results-${SCHEME}.xml"
+                2>&1 | tee "build/test-output-${SCHEME}-$ATTEMPT.log" | xcpretty --color
               TEST_EXIT=$?
               set -e
 
-              if [[ "$TEST_EXIT" -eq 0 && -s "build/test-results-${SCHEME}.xml" ]] &&
-                 xcrun xcresulttool get test-results summary --path "$BUNDLE" > "build/summary-${SCHEME}.json" &&
-                 python3 tools/ci/report-xcresult.py "build/summary-${SCHEME}.json" "$SCHEME"; then
+              # Newer Xcode versions omit case lines from xcpretty. Publish
+              # actual cases from this attempt's xcresult, even on failures.
+              XML="build/test-results-${SCHEME}.xml"
+              python3 tools/ci-test-summary.py junit "build/test-output-${SCHEME}-$ATTEMPT.log" "$SCHEME" "$BUNDLE" > "$XML"
+              if xcrun xcresulttool get test-results summary --path "$BUNDLE" > "build/summary-${SCHEME}.json" &&
+                 python3 tools/ci/report-xcresult.py "build/summary-${SCHEME}.json" "$SCHEME" &&
+                 python3 tools/ci/check-junit.py "$XML" &&
+                 [[ "$TEST_EXIT" -eq 0 ]]; then
                 SCHEME_OK=true
                 break
               fi
