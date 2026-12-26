@@ -66,7 +66,7 @@ final class ThemeComponentIntegrationTests: XCTestCase {
 
         XCTAssertTrue(card.innerContentView.subviews.contains(badge))
         XCTAssertTrue(card.innerContentView.subviews.contains(button))
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(ThemeTokens.Opacity.badge))
     }
 
     func testCardWithMultipleBadges() {
@@ -348,12 +348,12 @@ final class ThemeComponentIntegrationTests: XCTestCase {
         button.configure(title: "Test", style: .primary)
 
         assertColorsEqual(button.backgroundColor, primaryColor)
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(ThemeTokens.Opacity.badge))
     }
 
     func testCornerRadiusConsistency() {
         let sm = ThemeTokens.CornerRadius.sm
-        let md = ThemeTokens.CornerRadius.md
+        let buttonRadius = ThemeTokens.ComponentContract.Button.cornerRadius
         let lg = ThemeTokens.CornerRadius.lg
 
         let badge = ThemeBadge(frame: .zero)
@@ -362,8 +362,8 @@ final class ThemeComponentIntegrationTests: XCTestCase {
         let gradientView = ThemeGradientView(frame: .zero)
 
         XCTAssertEqual(badge.layer.cornerRadius, sm)
-        XCTAssertEqual(button.layer.cornerRadius, md)
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, lg)
+        XCTAssertEqual(button.layer.cornerRadius, buttonRadius)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
         XCTAssertEqual(gradientView.layer.cornerRadius, lg)
     }
 

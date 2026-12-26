@@ -9,8 +9,17 @@ final class LucideIconTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(LucideIcon.allCases.count, 48, "Should have at least 48 icons")
     }
 
-    func testIconCountIsCorrect() {
-        XCTAssertEqual(LucideIcon.allCases.count, 66, "Should have exactly 66 icons")
+    func testCatalogueIncludesCloudAndAnnotationIcons() {
+        let additions: [LucideIcon] = [
+            .cloudDownload, .cloud, .boxSelect, .eraser, .type,
+            .undo, .redo, .gripVertical, .brush, .sprayCan
+        ]
+        XCTAssertEqual(LucideIcon.allCases.count, 76)
+        XCTAssertTrue(Set(additions).isSubset(of: Set(LucideIcon.allCases)))
+        XCTAssertEqual(additions.map { $0.lucideId }, [
+            "cloud-download", "cloud", "box-select", "eraser", "type",
+            "undo-2", "redo-2", "grip-vertical", "brush", "spray-can"
+        ])
     }
 
     // MARK: - Image Generation for All Icon Types

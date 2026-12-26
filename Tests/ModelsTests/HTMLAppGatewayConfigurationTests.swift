@@ -146,12 +146,29 @@ final class HTMLAppGatewayConfigurationTests: XCTestCase {
         XCTAssertTrue(localhost.validate(allowsDevelopmentHTTP: true).isValid)
     }
 
+    func testEndpointQueriesPreserveTheConfiguredOrigin() throws {
+        for query in ["key=example", "redirect=https://attacker.example.com"] {
+            let gateway = HTMLAppGatewayConfiguration(
+                name: "Scoped listing",
+                baseURL: "https://gateway.example.com:8443",
+                manifestPath: "/manifest?\(query)"
+            )
+            XCTAssertEqual(gateway.validate(), .valid)
+            let url = try XCTUnwrap(gateway.manifestURL)
+            XCTAssertEqual(url.scheme, "https")
+            XCTAssertEqual(url.host, "gateway.example.com")
+            XCTAssertEqual(url.port, 8443)
+            XCTAssertEqual(url.path, "/manifest")
+            XCTAssertEqual(url.query, query)
+        }
+    }
+
     func testRejectsEndpointPathsThatCanEscapeTheConfiguredOrigin() {
         let invalidPaths = [
             "//attacker.example.com/manifest",
             "/../manifest",
             "/%2E%2E/manifest",
-            "/manifest?redirect=https://attacker.example.com",
+            "//attacker.example.com/manifest?key=example",
             "/manifest#untrusted",
             "/\\attacker.example.com/manifest",
             "/%5Cattacker.example.com/manifest"

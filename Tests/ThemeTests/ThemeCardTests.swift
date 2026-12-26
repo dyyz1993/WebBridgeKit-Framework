@@ -38,7 +38,7 @@ final class ThemeCardTests: XCTestCase {
 
     func testInnerContentViewCornerRadius() {
         let card = ThemeCard(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
     }
 
     func testInnerContentViewIsAccessible() {
@@ -61,7 +61,7 @@ final class ThemeCardTests: XCTestCase {
         let card = ThemeCard(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let contentView = card.innerContentView
 
-        XCTAssertEqual(contentView.layer.shadowRadius, 12, accuracy: 0.1)
+        XCTAssertEqual(contentView.layer.shadowRadius, ThemeTokens.Shadows.card.radius, accuracy: 0.1)
     }
 
     func testShadowOpacity() {
@@ -85,7 +85,7 @@ final class ThemeCardTests: XCTestCase {
         XCTAssertEqual(contentView.layer.shadowColor, UIColor.black.cgColor)
         XCTAssertEqual(contentView.layer.shadowOffset.width, 0, accuracy: 0.1)
         XCTAssertEqual(contentView.layer.shadowOffset.height, 4, accuracy: 0.1)
-        XCTAssertEqual(contentView.layer.shadowRadius, 12, accuracy: 0.1)
+        XCTAssertEqual(contentView.layer.shadowRadius, ThemeTokens.Shadows.card.radius, accuracy: 0.1)
         XCTAssertEqual(contentView.layer.shadowOpacity, 0.08, accuracy: 0.01)
     }
 
@@ -93,12 +93,12 @@ final class ThemeCardTests: XCTestCase {
 
     func testCardCornerRadius() {
         let card = ThemeCard(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
     }
 
     func testCornerRadiusMatchesTheme() {
         let card = ThemeCard(frame: .zero)
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
     }
 
     // MARK: - Background Color
@@ -203,7 +203,7 @@ final class ThemeCardTests: XCTestCase {
 
     func testCardCornerRadiusMatchesTheme() {
         let card = ThemeCard(frame: .zero)
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
     }
 
     // MARK: - Edge Cases
@@ -225,7 +225,7 @@ final class ThemeCardTests: XCTestCase {
 
         for card in cards {
             XCTAssertNotNil(card.innerContentView)
-            XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeCornerRadius.default.lg)
+            XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
         }
     }
 
