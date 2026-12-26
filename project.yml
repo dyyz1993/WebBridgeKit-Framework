@@ -219,6 +219,7 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - Sources/Theme
+      - Sources/Infrastructure/WebBridgeResources.swift
     settings:
       GENERATE_INFOPLIST_FILE: YES
       CURRENT_PROJECT_VERSION: "9"

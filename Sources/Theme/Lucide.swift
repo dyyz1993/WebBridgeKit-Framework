@@ -1,14 +1,7 @@
 import UIKit
 
-private class BundleFinder {}
-
 public struct Lucide {
-    public static var bundle: Bundle {
-        Bundle(for: BundleFinder.self)
-            .url(forResource: "WebBridgeKitResources", withExtension: "bundle")
-            .flatMap(Bundle.init(url:))
-            ?? Bundle(for: BundleFinder.self)
-    }
+    public static var bundle: Bundle { WebBridgeResources.bundle }
 }
 
 public extension UIImage {
