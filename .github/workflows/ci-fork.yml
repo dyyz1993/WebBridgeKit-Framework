@@ -23,6 +23,7 @@ on:
           - macos-26
           - macos-15
           - macos-15-intel
+          - macos-26-intel
         default: macos-26
 
 permissions:
@@ -84,7 +85,10 @@ jobs:
   verify-revision:
     if: github.event_name == 'workflow_dispatch' && inputs.revision != '' && !inputs.summary_run
     # Restrict dispatches to standard hosted images, even when sent via the API.
-    runs-on: ${{ inputs.image == 'macos-15-intel' && 'macos-15-intel' || inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
+    runs-on: >-
+      ${{ inputs.image == 'macos-15-intel' && 'macos-15-intel' ||
+          inputs.image == 'macos-26-intel' && 'macos-26-intel' ||
+          inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 240
     env:
       EXPECTED_SHA: ${{ inputs.revision }}
