@@ -164,9 +164,12 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         let previousURL = managedDocumentURL
         let previousOrigin = previousURL.flatMap(HTMLAppOrigin.canonicalOrigin(forDocumentURL:))
         let nextOrigin = documentURL.flatMap(HTMLAppOrigin.canonicalOrigin(forDocumentURL:))
-        if let previousAppID,
-           previousAppID != appID || previousOrigin != nextOrigin {
-            endManagedHTMLAppSession(appID: previousAppID, documentURL: previousURL)
+        if previousAppID != appID || previousOrigin != nextOrigin {
+            if let previousAppID {
+                endManagedHTMLAppSession(appID: previousAppID, documentURL: previousURL)
+            } else {
+                permissions.cancelPendingAuthorizations()
+            }
         }
         managedAppID = appID
         managedDocumentURL = documentURL
@@ -205,8 +208,8 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
     private func endManagedHTMLAppSession(appID: String?, documentURL: URL?) {
         stopAudioForSessionEnd()
         notifySessionScopedHandlers(appID: appID)
+        permissions.cancelPendingAuthorizations()
         guard let appID else { return }
-        permissions.cancelPendingAuthorizations(appID: appID, presenter: permissionConsentPresenter)
         guard let documentURL = effectiveManagedDocumentURL(documentURL),
               let origin = HTMLAppOrigin.canonicalOrigin(forDocumentURL: documentURL) else { return }
         guard let subject = permissions.permissionSubject(appID: appID, origin: origin) else { return }

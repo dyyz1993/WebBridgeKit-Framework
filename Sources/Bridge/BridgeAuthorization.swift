@@ -13,7 +13,10 @@ final class BridgeAuthorization {
 
     private let capabilityGateway: HTMLAppCapabilityGateway
     private let gatewayIdentity: String?
+    private enum Phase { case consent, system, dismissal }
     private struct PendingAuthorization {
+        var phase: Phase = .consent
+        weak var presenter: HTMLAppPermissionConsentPresenting?
         let subject: HTMLAppPermissionSubject
         let documentURL: URL
         let request: HTMLAppCapabilityRequest
@@ -210,77 +213,51 @@ final class BridgeAuthorization {
                 return
             }
             WBKGateTrace.log("no-grant → panel appID=\(appID)")
-            // 未授权：弹品牌半弹窗（topViewController 修复后 presenter 队列
-            // 在 immersive 模式下也能正确定位——不再降级为 UIAlertController）
-            guard let presenter = context.bridge.permissionConsentPresenter else {
+        } else {
+            let result = capabilityGateway.requestAuthorization(subject: subject, documentURL: documentURL, request: request)
+            switch (result.status, result.authorizationLayer) {
+            case (.granted, _), (.notDetermined, .nativeSystem):
+                completion(.allowed)
+                return
+            case (.notDetermined, .htmlApp):
+                break
+            default:
                 completion(.denied(Self.authorizationError(
                     capability: capability,
-                    status: .denied,
-                    message: "无法显示授权确认"
+                    status: result.status,
+                    message: result.status == .requiresSettings
+                        ? "iOS 系统权限已关闭，请前往系统设置开启"
+                        : "PWA 未获得该原生能力授权"
                 )))
                 return
             }
-            storePendingAuthorization(PendingAuthorization(
-                subject: subject,
-                documentURL: documentURL,
-                request: request,
-                completion: completion
-            ))
-            presenter.requestConsent(HTMLAppPermissionConsentRequest(
-                application: .init(
-                    id: appID,
-                    name: context.bridge.declaredIdentity?.appName ?? URL(string: origin)?.host ?? origin
-                ),
-                requestID: request.id,
-                origin: origin,
-                capability: capability,
-                reason: request.reason
-            )) { [weak self] selectedScope in
-                self?.finishPendingAuthorization(requestID: request.id, selectedScope: selectedScope)
-            }
-            return
         }
 
-        let result = capabilityGateway.requestAuthorization(subject: subject, documentURL: documentURL, request: request)
-        switch (result.status, result.authorizationLayer) {
-        case (.granted, _), (.notDetermined, .nativeSystem):
-            completion(.allowed)
-        case (.notDetermined, .htmlApp):
-            guard let presenter = context.bridge.permissionConsentPresenter else {
-                capabilityGateway.cancelPendingRequests(subject: subject)
-                completion(.denied(Self.authorizationError(
-                    capability: capability,
-                    status: .denied,
-                    message: "无法显示 PWA 权限确认"
-                )))
-                return
-            }
-            storePendingAuthorization(PendingAuthorization(
-                subject: subject,
-                documentURL: documentURL,
-                request: request,
-                completion: completion
-            ))
-            presenter.requestConsent(HTMLAppPermissionConsentRequest(
-                application: .init(
-                    id: appID,
-                    name: context.bridge.declaredIdentity?.appName ?? URL(string: origin)?.host ?? origin
-                ),
-                requestID: request.id,
-                origin: origin,
-                capability: capability,
-                reason: request.reason
-            )) { [weak self] selectedScope in
-                self?.finishPendingAuthorization(requestID: request.id, selectedScope: selectedScope)
-            }
-        default:
+        guard let presenter = context.bridge.permissionConsentPresenter else {
+            if !isLocalTrust { capabilityGateway.cancelPendingRequests(subject: subject) }
             completion(.denied(Self.authorizationError(
                 capability: capability,
-                status: result.status,
-                message: result.status == .requiresSettings
-                    ? "iOS 系统权限已关闭，请前往系统设置开启"
-                    : "PWA 未获得该原生能力授权"
+                status: .denied,
+                message: isLocalTrust ? "无法显示授权确认" : "无法显示 PWA 权限确认"
             )))
+            return
+        }
+        let pending = PendingAuthorization(
+            presenter: presenter, subject: subject, documentURL: documentURL,
+            request: request, completion: completion
+        )
+        pendingAuthorizationsLock.withLock { pendingAuthorizations[requestID] = pending }
+        presenter.requestConsent(HTMLAppPermissionConsentRequest(
+            application: .init(
+                id: appID,
+                name: context.bridge.declaredIdentity?.appName ?? URL(string: origin)?.host ?? origin
+            ),
+            requestID: requestID,
+            origin: origin,
+            capability: capability,
+            reason: request.reason
+        )) { [weak self] selectedScope in
+            self?.finishPendingAuthorization(requestID: requestID, selectedScope: selectedScope)
         }
     }
 
@@ -288,28 +265,30 @@ final class BridgeAuthorization {
         pendingAuthorizationsLock.lock()
         defer { pendingAuthorizationsLock.unlock() }
         return pendingAuthorizations.values.contains { pending in
-            pending.subject == subject && pending.request.capability == capability
+            pending.phase != .dismissal && pending.subject == subject && pending.request.capability == capability
         }
     }
 
-    private func storePendingAuthorization(_ pending: PendingAuthorization) {
-        pendingAuthorizationsLock.lock()
-        pendingAuthorizations[pending.request.id] = pending
-        pendingAuthorizationsLock.unlock()
-    }
-
-    private func takePendingAuthorization(requestID: String) -> PendingAuthorization? {
-        pendingAuthorizationsLock.lock()
-        let pending = pendingAuthorizations.removeValue(forKey: requestID)
-        pendingAuthorizationsLock.unlock()
-        return pending
+    /// Accept each reply once. Retain the request through system authorization
+    /// and panel dismissal so a session ending at either stage can still deny it.
+    /// A nil next phase claims the final callback for the caller, outside the lock.
+    private func advance(_ id: String, from phase: Phase, to next: Phase? = nil) -> PendingAuthorization? {
+        pendingAuthorizationsLock.withLock {
+            guard let pending = pendingAuthorizations[id], pending.phase == phase else { return nil }
+            if let next {
+                pendingAuthorizations[id]?.phase = next
+            } else {
+                pendingAuthorizations.removeValue(forKey: id)
+            }
+            return pending
+        }
     }
 
     private func finishPendingAuthorization(
         requestID: String,
         selectedScope: HTMLAppPermissionScope?
     ) {
-        guard let pending = takePendingAuthorization(requestID: requestID) else { return }
+        guard let pending = advance(requestID, from: .consent, to: selectedScope == nil ? nil : .system) else { return }
         guard let selectedScope else {
             capabilityGateway.cancelPendingRequests(subject: pending.subject)
             pending.completion(.denied(Self.authorizationError(
@@ -332,8 +311,9 @@ final class BridgeAuthorization {
         if pending.subject.appID.hasPrefix("local.") || pending.subject.appID.hasPrefix("page.") {
             HTMLAppRuntimeCenter.shared.systemPermissionAdapter.requestAuthorization(
                 for: selectedRequest.capability
-            ) { systemStatus in
+            ) { [weak self] systemStatus in
                 let granted = systemStatus == .granted
+                guard let pending = self?.advance(requestID, from: .system, to: granted ? .dismissal : nil) else { return }
                 if granted {
                     _ = HTMLAppPermissionLedger.shared.grant(
                         subject: pending.subject,
@@ -352,8 +332,8 @@ final class BridgeAuthorization {
                 // present (UIImagePickerController) 会与面板 dismiss 冲突
                 // （真机卡死：相机出来→消失→面板又弹→点不动）
                 if granted {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        pending.completion(.allowed)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.advance(requestID, from: .dismissal)?.completion(.allowed)
                     }
                 } else {
                     pending.completion(.denied(Self.authorizationError(
@@ -372,7 +352,8 @@ final class BridgeAuthorization {
             request: selectedRequest,
             approvedScope: selectedScope,
             granted: true
-        ) { resolved in
+        ) { [weak self] resolved in
+            guard let pending = self?.advance(requestID, from: .system) else { return }
             DispatchQueue.main.async {
                 // 面板保持到了系统弹窗——现在按结果收起或切引导态
                 NotificationCenter.default.post(
@@ -399,18 +380,21 @@ final class BridgeAuthorization {
         capabilityGateway.cancelPendingRequests(subject: subject)
     }
 
-    func cancelPendingAuthorizations(appID: String, presenter: HTMLAppPermissionConsentPresenting?) {
-        pendingAuthorizationsLock.lock()
-        let cancelled = pendingAuthorizations.values.filter { $0.subject.appID == appID }
-        cancelled.forEach { pendingAuthorizations.removeValue(forKey: $0.request.id) }
-        pendingAuthorizationsLock.unlock()
+    /// A bridge serves one session at a time. Its pending subjects can use a
+    /// local or page identity unrelated to the optional managed app ID.
+    func cancelPendingAuthorizations() {
+        let cancelled = pendingAuthorizationsLock.withLock {
+            let requests = Array(pendingAuthorizations.values)
+            pendingAuthorizations.removeAll()
+            return requests
+        }
 
+        // A presenter may synchronously reply from cancelConsent.
+        cancelled.forEach { capabilityGateway.cancelPendingRequests(subject: $0.subject) }
         cancelled.forEach { pending in
-            capabilityGateway.cancelPendingRequests(subject: pending.subject)
-            presenter?.cancelConsent(
-                appID: pending.subject.appID,
-                requestID: pending.request.id
-            )
+            if pending.phase == .consent {
+                pending.presenter?.cancelConsent(appID: pending.subject.appID, requestID: pending.request.id)
+            }
             pending.completion(.denied(Self.authorizationError(
                 capability: pending.request.capability,
                 status: .denied,
