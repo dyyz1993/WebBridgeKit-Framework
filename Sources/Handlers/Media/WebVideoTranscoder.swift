@@ -88,6 +88,16 @@ public struct WebVideoTranscodeOptions: Equatable {
         case p1080
         case p720
 
+        // Earlier bridge metadata advertised the resolution first. Keep
+        // those pages working without changing the Swift enum's raw values.
+        static func parameter(_ value: String) -> Preset? {
+            switch value.lowercased() {
+            case "1080p": return .p1080
+            case "720p": return .p720
+            default: return Preset(rawValue: value.lowercased())
+            }
+        }
+
         var avPresetName: String {
             switch self {
             case .highest: return AVAssetExportPresetHighestQuality
@@ -129,7 +139,7 @@ public struct WebVideoTranscodeOptions: Equatable {
 
         var preset = Preset.highest
         if let raw = params["preset"] as? String {
-            guard let parsed = Preset(rawValue: raw.lowercased()) else {
+            guard let parsed = Preset.parameter(raw) else {
                 problems.append("preset")
                 return .failure(.invalidParams(problems))
             }

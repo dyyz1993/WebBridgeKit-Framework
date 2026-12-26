@@ -60,7 +60,7 @@ extension HandlerMetaRegistry {
                 ParamDef(name: "source", type: .string, required: false, defaultValue: "library",
                          description: "来源", options: ["library"]),
                 ParamDef(name: "preset", type: .string, required: false, defaultValue: "highest",
-                         description: "导出预设", options: ["highest", "1080p", "720p"]),
+                         description: "导出预设", options: WebVideoTranscodeOptions.Preset.allCases.map(\.rawValue)),
                 ParamDef(name: "maxFPS", type: .int, required: false,
                          description: "帧率上限，1–120"),
                 ParamDef(name: "trimStart", type: .double, required: false,
