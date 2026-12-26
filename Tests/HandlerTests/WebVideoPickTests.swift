@@ -64,6 +64,21 @@ final class WebVideoPickTests: XCTestCase {
         )
     }
 
+    func testDocumentedAndNativePresetsMatch() throws {
+        typealias Preset = WebVideoTranscodeOptions.Preset
+        for preset in Preset.allCases {
+            let request = try WebVideoPickerHandler.parse(["preset": preset.rawValue]).get()
+            XCTAssertEqual(request.options.preset, preset)
+        }
+        for (input, expected) in [("1080p", Preset.p1080), ("720P", .p720), ("P1080", .p1080)] {
+            let request = try WebVideoPickerHandler.parse(["preset": input]).get()
+            XCTAssertEqual(request.options.preset, expected)
+        }
+        for invalid: Any in ["4k", "p480", "1080", 720] {
+            XCTAssertEqual(WebVideoPickerHandler.parse(["preset": invalid]), .failure(.invalidParams(["preset"])))
+        }
+    }
+
     func testCancelOfUnknownTaskIsIdle() {
         let handler = makeHandler()
         let idle = handle(handler, ["action": "cancel", "taskId": "missing"])["data"] as? [String: Any]
