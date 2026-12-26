@@ -8,19 +8,16 @@ import WebKit
 @testable import WebBridgeKit
 
 final class WebBrowserParamsTests: XCTestCase {
-    /// The first file load of a fresh WKWebView in a test process never
-    /// delivers didFinish (WebKit's read grant is cold); the second one does.
-    /// Warm the process up once so the probe tests below always load.
+    /// Only the offline-package test needs WebKit's file read grant.
+    /// Warm it up in that test so it also works when run in isolation.
     @MainActor
     private func warmUpFileLoading() {
-        struct Once { static var done = false }
-        guard !Once.done else { return }
-        Once.done = true
         let configuration = WKWebViewConfiguration()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), configuration: configuration)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("wbk-file-warm-up-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         for attempt in 0..<3 {
             let finished = expectation(description: "warm-up \(attempt)")
             let probe = DrelRuntimeNavigationProbe { finished.fulfill() }
@@ -36,7 +33,6 @@ final class WebBrowserParamsTests: XCTestCase {
 
     @MainActor
     func testDefaultStartupAppSuppressesDelayedSessionRestore() {
-        warmUpFileLoading()
         XCTAssertFalse(DrelStartupNavigationPolicy.shouldRestoreRecentSession(
             isUITesting: false,
             explicitlyEnablesUITestRestore: false,
@@ -155,11 +151,8 @@ final class WebBrowserParamsTests: XCTestCase {
 
     // MARK: - Immersive bottom-bar lifting (real WKWebView)
 
-    /// Loads a page through a real WKWebView with the immersive presentation
-    /// script and returns the document's own JSON report. One webview per
-    /// page: file loads only settle when the webview is fresh, and the
-    /// scrolling-page case is covered by the simulator probe instead (a
-    /// third file load in one test process never finishes).
+    /// These self-contained documents test layout and script injection. Loading
+    /// them from memory avoids WebKit's per-file read grants and temporary files.
     @MainActor
     private func immersiveProbe(
         markup: String,
@@ -182,13 +175,7 @@ final class WebBrowserParamsTests: XCTestCase {
         let navigationProbe = DrelRuntimeNavigationProbe { loaded.fulfill() }
         webView.navigationDelegate = navigationProbe
 
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let document = directory.appendingPathComponent("index.html")
-        try markup.write(to: document, atomically: true, encoding: .utf8)
-
-        webView.loadFileURL(document, allowingReadAccessTo: directory)
+        webView.loadHTMLString(markup, baseURL: nil)
         wait(for: [loaded], timeout: 10)
 
         let evaluated = expectation(description: "probe evaluated")
@@ -340,6 +327,7 @@ final class WebBrowserParamsTests: XCTestCase {
 
     @MainActor
     func testLocalPackageReadsOfflineRuntimePresentationViewportAndUserAgent() throws {
+        warmUpFileLoading()
         let configuration = WKWebViewConfiguration()
         DrelWebRuntimeContract.install(on: configuration)
         configuration.userContentController.addUserScript(WKUserScript(
