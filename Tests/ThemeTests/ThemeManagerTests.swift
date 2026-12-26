@@ -72,18 +72,26 @@ final class ThemeManagerTests: XCTestCase {
     func testThemeTokensSpacingValues() {
         XCTAssertEqual(ThemeTokens.Spacing.xs, 4)
         XCTAssertEqual(ThemeTokens.Spacing.sm, 8)
-        XCTAssertEqual(ThemeTokens.Spacing.md, 16)
-        XCTAssertEqual(ThemeTokens.Spacing.lg, 24)
-        XCTAssertEqual(ThemeTokens.Spacing.xl, 32)
+        XCTAssertEqual(ThemeTokens.Spacing.md, 12)
+        XCTAssertEqual(ThemeTokens.Spacing.lg, 16)
+        XCTAssertEqual(ThemeTokens.Spacing.xl, 20)
     }
 
     // MARK: - ThemeTokens.CornerRadius
 
     func testThemeTokensCornerRadiusValues() {
-        XCTAssertEqual(ThemeTokens.CornerRadius.sm, 4)
-        XCTAssertEqual(ThemeTokens.CornerRadius.md, 8)
+        XCTAssertEqual(ThemeTokens.CornerRadius.sm, 8)
+        XCTAssertEqual(ThemeTokens.CornerRadius.md, 12)
         XCTAssertEqual(ThemeTokens.CornerRadius.lg, 12)
         XCTAssertEqual(ThemeTokens.CornerRadius.full, 999)
+    }
+
+    func testComponentTokensMatchDesignTokensV4() {
+        XCTAssertEqual(ThemeTokens.CornerRadius.card, 16)
+        XCTAssertEqual(ThemeTokens.ComponentContract.Button.cornerRadius, 12)
+        XCTAssertEqual(ThemeTokens.ComponentContract.EmptyState.iconSize, 48)
+        XCTAssertEqual(ThemeTokens.Shadows.card.radius, 16)
+        XCTAssertEqual(ThemeTokens.Opacity.badge, 0.14, accuracy: 0.001)
     }
 
     // MARK: - ThemeAnimation (deprecated → ThemeTokens.Animation)
@@ -136,7 +144,7 @@ final class ThemeManagerTests: XCTestCase {
     func testThemeCardInitialization() {
         let card = ThemeCard(frame: .zero)
         XCTAssertNotNil(card)
-        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.lg)
+        XCTAssertEqual(card.innerContentView.layer.cornerRadius, ThemeTokens.CornerRadius.card)
     }
 
     // MARK: - ThemeBadge
