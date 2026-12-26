@@ -47,29 +47,25 @@ final class TestLoggerTests: XCTestCase {
     func testLogSuccessAddsEntry() {
         sut.logSuccess("Operation succeeded")
         let logs = sut.readAllLogs()
-        XCTAssertTrue(logs.contains("Operation succeeded"))
-        XCTAssertTrue(logs.contains("✅"))
+        XCTAssertTrue(logs.contains("[OK] Operation succeeded"))
     }
 
     func testLogErrorAddsEntry() {
         sut.logError("Operation failed")
         let logs = sut.readAllLogs()
-        XCTAssertTrue(logs.contains("Operation failed"))
-        XCTAssertTrue(logs.contains("❌"))
+        XCTAssertTrue(logs.contains("[FAIL] Operation failed"))
     }
 
     func testLogWarningAddsEntry() {
         sut.logWarning("Warning issued")
         let logs = sut.readAllLogs()
-        XCTAssertTrue(logs.contains("Warning issued"))
-        XCTAssertTrue(logs.contains("⚠️"))
+        XCTAssertTrue(logs.contains("[WARN] Warning issued"))
     }
 
     func testLogInfoAddsEntry() {
         sut.logInfo("Information message")
         let logs = sut.readAllLogs()
-        XCTAssertTrue(logs.contains("Information message"))
-        XCTAssertTrue(logs.contains("ℹ️"))
+        XCTAssertTrue(logs.contains("[INFO] Information message"))
     }
 
     func testLogSeparator() {
@@ -83,14 +79,14 @@ final class TestLoggerTests: XCTestCase {
         let logs = sut.readAllLogs()
         XCTAssertTrue(logs.contains("index.html"))
         XCTAssertTrue(logs.contains("75%"))
-        XCTAssertTrue(logs.contains("📥"))
+        XCTAssertTrue(logs.contains("[RECV] [index.html]"))
     }
 
     func testLogCacheHit() {
         sut.logCacheHit(resource: "style.css", size: 1024)
         let logs = sut.readAllLogs()
         XCTAssertTrue(logs.contains("style.css"))
-        XCTAssertTrue(logs.contains("💾"))
+        XCTAssertTrue(logs.contains("[SAVE] [style.css]"))
     }
 
     func testLogResult() {
