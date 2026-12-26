@@ -75,7 +75,10 @@ extension WebCaptureDeliveryTests {
         let merged = try XCTUnwrap(payload["merged"] as? [String: Any])
         XCTAssertEqual(merged["name"] as? String, "screenshot-notes.png")
         XCTAssertEqual(merged["width"] as? Int, 400)
-        XCTAssertEqual(merged["height"] as? Int, 298, "200 + 44 title + 8 + 28 one line + 18")
+        // This fixture is a 1x image with exactly one non-blank, single-line note.
+        let metrics = WebCaptureHandler.notesComposer.metrics
+        let expectedHeight = 200 + metrics.titleHeight + metrics.listTopInset + metrics.lineHeight + metrics.bottomInset
+        XCTAssertEqual(merged["height"] as? Int, Int(expectedHeight))
         XCTAssertTrue((merged["url"] as? String ?? "").hasPrefix("wbk-blob://"))
 
         let original = try XCTUnwrap(payload["original"] as? [String: Any])
