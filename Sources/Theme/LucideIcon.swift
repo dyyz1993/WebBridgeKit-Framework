@@ -178,7 +178,8 @@ public enum LucideIcon: CaseIterable {
 
     public func image(pointSize: CGFloat = 20, weight: UIImage.SymbolWeight = .medium) -> UIImage? {
         if let img = UIImage(lucideId: lucideId) {
-            let scaled = UIImage(cgImage: img.cgImage!, scale: UIScreen.main.scale, orientation: img.imageOrientation)
+            guard let bitmap = img.cgImage else { return img.withTintColor(ThemeTokens.Color.text) }
+            let scaled = UIImage(cgImage: bitmap, scale: UIScreen.main.scale, orientation: img.imageOrientation)
             return scaled.withTintColor(ThemeTokens.Color.text)
         }
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
