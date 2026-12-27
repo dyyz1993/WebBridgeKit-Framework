@@ -3,12 +3,9 @@ import XCTest
 
 final class BridgeThreadSafetyTests: XCTestCase {
 
-    private var registry: HandlerRegistry!
-
-    override func setUp() {
-        super.setUp()
-        registry = HandlerRegistry.shared
-    }
+    // A process-wide registry would keep the other stress tests' handlers
+    // and sort them on every read. Each XCTest case owns its complete input.
+    private let registry = HandlerRegistry()
 
     func testConcurrentRegistrationFromMultipleThreadsDoesNotCrash() {
         let expectation = expectation(description: "All registrations complete")
@@ -69,6 +66,7 @@ final class BridgeThreadSafetyTests: XCTestCase {
 
         waitForExpectations(timeout: 10)
 
+        XCTAssertEqual(registry.count, writeCount)
         XCTAssertTrue(registry.isRegistered(action: "rw_write_0"))
         XCTAssertTrue(registry.isRegistered(action: "rw_write_99"))
     }
@@ -133,8 +131,8 @@ final class BridgeThreadSafetyTests: XCTestCase {
         for result in results {
             let hwResults = result.filter { $0.category == .hardware }
             let sysResults = result.filter { $0.category == .system }
-            XCTAssertGreaterThanOrEqual(hwResults.count, 5)
-            XCTAssertGreaterThanOrEqual(sysResults.count, 5)
+            XCTAssertEqual(hwResults.count, 5)
+            XCTAssertEqual(sysResults.count, 5)
         }
     }
 }
