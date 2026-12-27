@@ -4,11 +4,9 @@ import WebKit
 
 /// Regression coverage for the offline page-readiness probe script.
 ///
-/// The WKUserScript injection channel does not deliver in framework
-/// unit-test bundles without a host application, so the script under test is
-/// evaluated explicitly with evaluateJavaScript against the same DOM
-/// scenarios. The injection and message-handler path is exercised by the
-/// Drel UI suite (OfflineVOTDiagnosticsTests) on a real app host.
+/// The unhosted test bundle installs the production script in the marked
+/// page's load handler. Only the duplicate-install assertion needs a separate
+/// host evaluation. OfflineVOTDiagnosticsTests covers the app's injection path.
 ///
 /// Pinned behaviors:
 /// 1. Media hidden by CSS (display/visibility) must not count as visible
@@ -27,6 +25,8 @@ import WebKit
 final class OfflineDiagnosticsPageProbeTests: XCTestCase {
     private enum ProbeError: Error {
         case documentLoadTimedOut
+        case invalidInlineScript
+        case scriptInstallationFailed
     }
 
     private final class Box {
@@ -35,6 +35,7 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
 
     private final class MessageRecorder: NSObject, WKScriptMessageHandler {
         var pageReadyReports: [[String: Any]] = []
+        var installed: Bool?
         var appendedCount: Int?
         var missedBeforeAppend = false
 
@@ -42,8 +43,10 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard let body = message.body as? [String: Any] else { return }
+            guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
             switch body["event"] as? String {
+            case "fixtureInstalled":
+                installed = body["ok"] as? Bool
             case "pageReady":
                 pageReadyReports.append(body)
             case "fixtureAppended":
@@ -83,18 +86,6 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
         self.webView = webView
         self.recorder = recorder
 
-        // The initial about:blank document can also report readyState == complete.
-        let document = pageHTML.replacingOccurrences(of: "<html>", with: "<html data-probe-fixture>")
-        webView.loadHTMLString(document, baseURL: nil)
-        let readyBox = Box()
-        let readyScript = "document.readyState === 'complete' && document.documentElement.hasAttribute('data-probe-fixture')"
-        let documentReady = pumpUntil(seconds: 30) {
-            webView.evaluateJavaScript(readyScript) { value, _ in
-                readyBox.value = (value as? Bool) == true
-            }
-            return readyBox.value
-        }
-        guard documentReady else { throw ProbeError.documentLoadTimedOut }
         var script = WebViewController.offlineDiagnosticsScript
         if let fragment {
             // Queue the mutation after the probe's first evaluation, on the same
@@ -114,7 +105,26 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
             })()
             """
         }
-        _ = try evaluate(script, in: webView)
+        // Install the probe once, in the document that will be inspected. A
+        // readyState poll followed by a second IPC can stall after navigation.
+        guard !script.lowercased().contains("</script") else { throw ProbeError.invalidInlineScript }
+        let start = """
+        <html data-probe-fixture><head><script>
+        window.addEventListener('load', () => {
+          if (document.readyState !== 'complete' || !document.documentElement.hasAttribute('data-probe-fixture')) return;
+          const channel = window.webkit.messageHandlers.DrelOfflineDiagnostics;
+          try {
+            \(script)
+            ;channel.postMessage({event: 'fixtureInstalled', ok: true});
+          } catch (_) {
+            channel.postMessage({event: 'fixtureInstalled', ok: false});
+          }
+        }, {once: true});
+        </script></head>
+        """
+        webView.loadHTMLString(pageHTML.replacingOccurrences(of: "<html>", with: start), baseURL: nil)
+        guard pumpUntil(seconds: 30, satisfied: { recorder.installed != nil }) else { throw ProbeError.documentLoadTimedOut }
+        guard recorder.installed == true else { throw ProbeError.scriptInstallationFailed }
         return recorder
     }
 
