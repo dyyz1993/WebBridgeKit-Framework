@@ -7,9 +7,7 @@ options:
   createIntermediateGroups: true
   defaultConfig: Debug
   carthageBuildPath: Carthage/Build/iOS
-  usePods: true
   generateEmptyDirectories: true
-  objectVersion: 56
 
 configs:
   Debug: debug
@@ -45,11 +43,6 @@ targets:
           - $(inherited)
     dependencies:
       - target: Message
-    buildPhases:
-      - name: 'Copy Resources'
-        files:
-          - Resources/WebBridge.js
-        runOnlyForDeploymentPostprocessing: false
 
   AppTemplate:
     type: application
