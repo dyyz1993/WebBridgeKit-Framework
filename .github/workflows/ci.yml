@@ -43,6 +43,9 @@ jobs:
           command -v swiftlint || brew install swiftlint
           swiftlint lint --config .swiftlint.yml --reporter github-actions-logging Sources/ AppTemplate/Sources/
 
+      - name: Check AppTemplate lint scope
+        run: bash tools/test-template-lint-scope.sh
+
   # ─── Job 2: Build ───────────────────────────────────────────────
   build:
     name: Build
