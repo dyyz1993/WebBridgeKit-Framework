@@ -182,9 +182,8 @@ final class WebBrowserParamsTests: XCTestCase {
         // before evaluating JavaScript, never the initial about:blank page.
         let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-probe='fixture'>")
         webView.loadHTMLString(document, baseURL: nil)
-        while !signal.fixtureReady {
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw LayoutError.documentLoadTimedOut }
-            try await Task.sleep(nanoseconds: 50_000_000)
+        guard try await LayoutSignal.firstReady([signal], matching: { $0.fixtureReady }, until: deadline) != nil else {
+            throw LayoutError.documentLoadTimedOut
         }
 
         let evaluated = expectation(description: "probe evaluated")
@@ -204,18 +203,6 @@ final class WebBrowserParamsTests: XCTestCase {
     private enum LayoutError: Error {
         case webContentUnavailable
         case documentLoadTimedOut
-    }
-
-    @MainActor
-    private final class LayoutSignal: NSObject, WKScriptMessageHandler {
-        private(set) var started = false
-        private(set) var fixtureReady = false
-
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let stage = message.body as? String else { return }
-            if stage == "start" { started = true }
-            if started && stage == "fixture" { fixtureReady = true }
-        }
     }
 
     /// Start a second empty page if WebContent is slow. Keep the first one
@@ -239,23 +226,20 @@ final class WebBrowserParamsTests: XCTestCase {
         }
 
         let fallbackTime = ProcessInfo.processInfo.systemUptime + 5
-        while ProcessInfo.processInfo.systemUptime < deadline {
+        for limit in [min(fallbackTime, deadline), deadline] {
             try Task.checkCancellation()
-            if let ready = pending.firstIndex(where: { $0.signal.started }) {
-                // Transfer only the selected view to immersiveProbe for the real document.
+            guard ProcessInfo.processInfo.systemUptime < deadline else { break }
+            let configuration = WKWebViewConfiguration()
+            let signal = LayoutSignal()
+            let controller = configuration.userContentController
+            controller.add(signal, name: "layoutReady")
+            controller.addUserScript(script)
+            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
+            pending.append((view, signal))
+            view.loadHTMLString("<!doctype html><html data-layout-probe='start'><body></body></html>", baseURL: nil)
+            if let ready = try await LayoutSignal.firstReady(pending.map { $0.signal }, matching: { $0.started }, until: limit) {
                 return pending.remove(at: ready)
             }
-            if pending.isEmpty || (pending.count == 1 && ProcessInfo.processInfo.systemUptime >= fallbackTime) {
-                let configuration = WKWebViewConfiguration()
-                let signal = LayoutSignal()
-                let controller = configuration.userContentController
-                controller.add(signal, name: "layoutReady")
-                controller.addUserScript(script)
-                let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
-                pending.append((view, signal))
-                view.loadHTMLString("<!doctype html><html data-layout-probe='start'><body></body></html>", baseURL: nil)
-            }
-            try await Task.sleep(nanoseconds: 50_000_000)
         }
         throw LayoutError.webContentUnavailable
     }
