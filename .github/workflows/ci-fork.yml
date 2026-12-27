@@ -56,6 +56,17 @@ jobs:
           text=open('run.log',errors='replace').read()
           print('::notice::Job log length',len(text))
           # Retain dependency phases and diagnostic codes only.
+          TRUNK = re.compile(r"Unable to add a source with url [`'\"]https://cdn\.cocoapods\.org/?[`'\"] named [`'\"]trunk[`'\"]")
+          PERMANENT = re.compile(
+              r"permission denied|operation not permitted|not authorized|unauthorized|forbidden|"
+              r"authentication failed|\b(?:401|403)\b|certificate verify failed|could not find compatible versions",
+              re.IGNORECASE,
+          )
+          ANSI = re.compile(r"\x1b\[[0-9;]*m")
+          # Check the failure against the candidate retry rule without emitting URLs.
+          extracted=[ANSI.sub('',row[28:]) for row in text.splitlines() if not re.search('(?i)token|secret|env:|credential|password|api.key',row)]
+          chosen=[i for i,msg in enumerate(extracted) if 'Unable to add a source with url' in msg]
+          print('::notice::PodRecovery', [(bool(TRUNK.search(extracted[i])),any(PERMANENT.search(v) for v in extracted[max(0,i-12):i+4])) for i in chosen[:2]])
           pod_steps=[]
           for row in text.splitlines():
               msg=re.sub(r'\x1b\[[0-9;]+m','',row[28:]).strip()
