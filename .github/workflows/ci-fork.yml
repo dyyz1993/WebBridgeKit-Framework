@@ -126,8 +126,12 @@ jobs:
                       cases.append([key,ident,clean(item.get('failureText',''))])
               notice("CaseCount",dict(sha=os.environ['SHA'],tests=data,count=len(cases)))
               blocks=[[]]
+              limit=3400//max(1,(len(cases)+8)//9)-2
               for case in cases:
-                  if len(json.dumps(blocks[-1]+[case]))>6500:blocks.append([])
+                  # Checks API truncates each notice after 4096 bytes.
+                  while case[2] and len(json.dumps(case))>limit:
+                      case[2]=case[2][:len(case[2])//2]
+                  if len(json.dumps(blocks[-1]+[case]))>3400:blocks.append([])
                   blocks[-1].append(case)
               for block in blocks[:9]:
                   if block:notice("CaseRows",block)
