@@ -159,23 +159,33 @@ final class WebBrowserParamsTests: XCTestCase {
         inset: Double = 34,
         reportScript: String = WebBrowserParamsTests.probeReportScript
     ) async throws -> [String: Any] {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addUserScript(WKUserScript(
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        let (webView, signal) = try await startLayoutView()
+        let controller = webView.configuration.userContentController
+        defer {
+            controller.removeScriptMessageHandler(forName: "layoutReady")
+            webView.stopLoading()
+        }
+        try Task.checkCancellation()
+        controller.addUserScript(WKUserScript(
             source: "window.__drelSafeAreaBottom = \(inset);",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
-        configuration.userContentController.addUserScript(WKUserScript(
+        controller.addUserScript(WKUserScript(
             source: DrelWebRuntimeContract.presentationScript(for: .immersive),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
-        // The first WebContent process can finish loading without delivering
-        // didFinish in time. Wait for this document, never the initial about:blank.
-        let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-fixture>")
+
+        // Load the actual fixture exactly once. Wait for its own load event
+        // before evaluating JavaScript, never the initial about:blank page.
+        let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-probe='fixture'>")
         webView.loadHTMLString(document, baseURL: nil)
-        try await waitForLayoutDocument(in: webView)
+        while !signal.fixtureReady {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw LayoutError.documentLoadTimedOut }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
 
         let evaluated = expectation(description: "probe evaluated")
         var report: [String: Any]?
@@ -192,30 +202,59 @@ final class WebBrowserParamsTests: XCTestCase {
     }
 
     private enum LayoutError: Error {
+        case webContentUnavailable
         case documentLoadTimedOut
     }
 
     @MainActor
-    private func waitForLayoutDocument(in webView: WKWebView) async throws {
-        let ready = "document.readyState === 'complete' && document.documentElement.hasAttribute('data-layout-fixture')"
-        let deadline = ProcessInfo.processInfo.systemUptime + 30
-        var loaded = false
-        var pending = false
-        var lastError: Error?
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            // Keep only one JavaScript request in flight during a cold start.
-            if !pending {
-                pending = true
-                webView.evaluateJavaScript(ready) { value, error in
-                    lastError = error
-                    loaded = (value as? Bool) == true
-                    pending = false
+    private final class LayoutSignal: NSObject, WKScriptMessageHandler {
+        private(set) var started = false
+        private(set) var fixtureReady = false
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let stage = message.body as? String else { return }
+            if stage == "start" { started = true }
+            if started && stage == "fixture" { fixtureReady = true }
+        }
+    }
+
+    /// An initial WebContent launch can fail before navigation. Only the empty
+    /// startup document is replaceable. A new view owns a new message receiver.
+    @MainActor
+    private func startLayoutView() async throws -> (WKWebView, LayoutSignal) {
+        let script = WKUserScript(source: """
+        window.addEventListener('load', function () {
+          const stage = document.documentElement.getAttribute('data-layout-probe');
+          if (stage && document.readyState === 'complete') {
+            window.webkit.messageHandlers.layoutReady.postMessage(stage);
+          }
+        }, { once: true });
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        for _ in 0..<2 {
+            let configuration = WKWebViewConfiguration()
+            let signal = LayoutSignal()
+            let controller = configuration.userContentController
+            controller.add(signal, name: "layoutReady")
+            controller.addUserScript(script)
+            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
+            var keepView = false
+            defer {
+                if !keepView {
+                    controller.removeScriptMessageHandler(forName: "layoutReady")
+                    view.stopLoading()
                 }
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
-            if loaded { return }
+            view.loadHTMLString("<!doctype html><html data-layout-probe='start'><body></body></html>", baseURL: nil)
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !signal.started && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if signal.started {
+                keepView = true
+                return (view, signal)
+            }
         }
-        throw lastError ?? LayoutError.documentLoadTimedOut
+        throw LayoutError.webContentUnavailable
     }
 
     private static var probeReportScript: String {
