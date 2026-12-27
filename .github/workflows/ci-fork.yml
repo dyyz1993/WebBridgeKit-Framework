@@ -55,6 +55,18 @@ jobs:
                           print("::notice::Setup diagnostics",len(lines),summary[-12:])
           text=open('run.log',errors='replace').read()
           print('::notice::Job log length',len(text))
+          # Retain dependency phases and diagnostic codes only.
+          pod_steps=[]
+          for row in text.splitlines():
+              msg=re.sub(r'\x1b\[[0-9;]+m','',row[28:]).strip()
+              if re.search(r'(?i)token|password|secret|credential|api.key|auth|env:|echo |print\(|^##|GITHUB_',msg):continue
+              if not re.search(r'(?i)^(?:\[!\]|(?:error|fatal|warning|curl):|remote:|RPC failed|Unable to|Installing |Cloning |Generating |Generated |Created project|Analyzing dependencies|Downloading dependencies|Updating local specs|Pod installation|Integrating client|CDN:|Adding spec repo|Error |Connection |Could not |SSL |Failed to |xcodegen |fatal error:|Response:|Git error:)|(?:HTTP/\d|returned error|timed out|Failed to connect|error installing|connection reset|[0-9]{3} (Bad Gateway|Server Error)|no space left)',msg):continue
+              msg=re.sub(r'(?:https?|git|file)://\S+','[URL]',msg)
+              msg=re.sub(r'/[^ ]+','[path]',msg)
+              msg=re.sub(r'[A-Za-z0-9_=-]{32,}','[value]',msg)
+              clean=re.sub(r'[^a-zA-Z0-9. _(),/\[\]-]',' ',msg)[:180]
+              if clean not in pod_steps:pod_steps.append(clean)
+          print("::notice::Dependency stages",pod_steps[-15:])
           runtime_lines=[]
           simulator=[]
           dedup=set()
