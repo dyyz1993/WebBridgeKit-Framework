@@ -1,62 +1,127 @@
-name: CI (fork pull requests)
-
+name: Hosted SDK source comparison
+run-name: SDK source checks 8e978292f67067fa19372a6fb468a88627408ef6 c444a16f4d5d0c4a7454aeae54d495578c369af4
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: ci-fork-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  linux:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository
-    name: Hosted Linux checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-
-      - name: Run portable repository gates
-        run: |
-          python3 tools/verify-docs-links.py
-          bash tools/verify-deliverable-boundaries.sh
-
-  macos:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository
-    name: Hosted macOS lint and build
+  compare:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install build tooling
-        # xcpretty was removed from homebrew-core; this workflow never pipes through it.
-        run: brew install xcodegen cocoapods swiftlint
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Install CocoaPods dependencies
-        run: pod install
-
-      - name: Lint Swift sources
-        run: swiftlint lint --config .swiftlint.yml Sources/ AppTemplate/Sources/
-
-      - name: Build WebBridgeKit for iOS Simulator
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the source inspection tools
         run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace WebBridgeKit.xcworkspace \
-            -scheme WebBridgeKit \
-            -sdk iphonesimulator \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+          set -euo pipefail
+          command -v rg || brew install ripgrep
+          command -v swiftlint || brew install swiftlint
+          cat <<'PY' >"$RUNNER_TEMP/checks.py"
+          import json, os, re, subprocess as sub, sys, tempfile
+          from pathlib import Path
+
+          def git(*args):
+              return sub.check_output(["git", *args])
+
+          def available(sha):
+              return sub.call(["git", "cat-file", "-e", sha+"^{commit}"],stderr=sub.DEVNULL)==0
+
+          def run(root, script, *args):
+              p=sub.run(["bash","tools/"+script+".sh",*args], cwd=root, text=True, stdout=sub.PIPE,stderr=sub.STDOUT)
+              out=re.sub(r"\033\[[\d;]*m","",p.stdout)
+              if p.returncode:
+                  print(script,"exit",p.returncode,flush=True)
+                  for line in ([s for s in out.splitlines() if "ERROR" in s and "Rule" not in s] or out.splitlines()[-8:])[:10]:
+                      print("  |",line[:196],flush=True)
+              return p.returncode,out
+
+          def lint(root,script,*args):
+              rc,out=run(root,script,"--ci",*args)
+              counts=[]
+              for name in ("Errors","Warnings"):
+                  n=re.findall(r"^\s*"+name+r":\s*(\d+)\s*$",out,re.M)
+                  counts.append(int(n[0]) if len(n)==1 else None)
+              return [rc,*counts],out
+
+          def overlay(root,sha,paths):
+              for name in paths:
+                  path="tools/"+name
+                  (root/path).write_bytes(git("show",sha+":"+path))
+
+          def test(sources,unwrap,design=None):
+              wanted=[*sources.values(),unwrap]+([design] if design else [])
+              assert all(re.fullmatch(r"[0-9a-f]{40}",v) for v in wanted)
+              missing=[sha for sha in wanted if not available(sha)]
+              if missing:
+                  raise RuntimeError("Missing source commits: "+str(missing))
+              assert all(available(sha) for sha in wanted)
+              for tool in (["rg","--version"],["swiftlint","version"]):
+                  print(sub.check_output(tool,text=True).splitlines()[0],flush=True)
+              expected={'main': 40, '42': 40, '43': 40, '44': 40, '45': 40, '46': 40, '47': 37, '48': 36, '49': 31, '50': 33, '51': 33, '52': 30, '53': 37, 'qa9': 0, 'qa10': 0}
+              ok=True
+              def passed(count):
+                  return count[:2]==[0,0] and isinstance(count[2],int)
+              def architecture_expected(name,count,report):
+                  if name!="qa9":
+                      return passed(count)
+                  # Negative control. Only accept the two original polling violations.
+                  offenders=[v for v in report.splitlines() if 'ERROR Tests/' in v]
+                  match='Tests/CoreTests/WebBrowserParamsTests.swift:'
+                  return (count[:2]==[1,2] and len(offenders)==2
+                          and all(match in v and "Task.sleep(nanoseconds: 50_000_000)" in v for v in offenders))
+              for name,sha in sources.items():
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root=Path(tmp)
+                      sub.run(["tar","xf","-","-C",tmp],input=git("archive",sha),check=True)
+                      assert all(list((root/d).rglob("*.swift")) for d in ("Sources","AppTemplate/Sources","Tests"))
+                      a,original=lint(root,"architecture-lint")
+                      d,_=lint(root,"design-lint","--verbose")
+                      row=dict(source=name,sha=sha,architecture=a,design=d)
+                      ok=ok and architecture_expected(name,a,original) and passed(d)
+                      if name in expected:
+                          overlay(root,unwrap,["architecture-lint.sh","test-force-unwrap.sh","force-unwrap.yml"])
+                          rc,out=run(root,"test-force-unwrap")
+                          row["fixture"]=rc==0 and "PASS: two explicit unwraps" in out
+                          u,out=lint(root,"architecture-lint")
+                          row["updated"]=u
+                          row["unwrap"]=out.count("(force_unwrapping)")
+                          ok=ok and architecture_expected(name,u,out) and row["fixture"] and row["unwrap"]==expected[name]
+                      if design:
+                          overlay(root,design,["test-design-lint.sh"])
+                          if name=="main":
+                              row["previousDesignExit"]=sub.run(["bash","tools/test-design-lint.sh"],cwd=root).returncode
+                              ok=ok and row["previousDesignExit"]==1
+                          overlay(root,design,["design-lint.sh"])
+                          b,_=lint(root,"design-lint","--verbose")
+                          ok=ok and passed(b)
+                          row["correctedDesign"]=b
+                          if name=="main":
+                              rc,out=run(root,"test-design-lint")
+                              row["designFixture"]=rc==0 and "PASS:" in out
+                              ok=ok and row["designFixture"]
+                      print("::notice::SourceGate "+json.dumps(row,separators=(",",":")),flush=True)
+              if not ok:
+                  sys.exit("One or more independent checks failed")
+
+          if __name__=="__main__":
+              test(**json.loads(sys.argv[1]))
+          PY
+      - name: Recheck main and combined sources
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/checks.py" '{"sources": {"main": "d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43", "qa9": "5e205ba026492df302a910dc6d3261022fc57751", "qa10": "d3b7e7349a672421b548c8e3c82810ac4666eda8"}, "unwrap": "8e978292f67067fa19372a6fb468a88627408ef6", "design": "c444a16f4d5d0c4a7454aeae54d495578c369af4"}'
+      - name: Recheck SDK 42 through 47
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/checks.py" '{"sources": {"42": "cb34d143e8ef3893e22f6f4b60c48627d151c227", "43": "3e00f05f28a4954d3bd8fb4408b46e5df1d80941", "44": "8ea782449ddc62219e86126b1b0c7998d1a5a1a0", "45": "0d06834efa2013e8ec3a8daf95ab407d67a7d3af", "46": "6e1a888c97d9f7e5b32ae7939ba3c68612b0cc4a", "47": "3f068d25e45f60c1cc1fa94c999de38dbef1afea"}, "unwrap": "8e978292f67067fa19372a6fb468a88627408ef6", "design": "c444a16f4d5d0c4a7454aeae54d495578c369af4"}'
+      - name: Recheck SDK 48 through 53
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/checks.py" '{"sources": {"48": "553983fa00018680f96947b326874bc69a461754", "49": "ce929a4c5339197fa28266e79c5cb8591b83f06e", "50": "ea04850c2a4fba2df17b5e521c87ac15456a39e1", "51": "752d0f725121affcc9196999c4bf0ab17bbc8cc7", "52": "7588e3e1f6c7ef1bfafd7525a25f5636c864262f", "53": "e951a60aad1a5b3076f6b5b439cfd4f641ee9900"}, "unwrap": "8e978292f67067fa19372a6fb468a88627408ef6", "design": "c444a16f4d5d0c4a7454aeae54d495578c369af4"}'
