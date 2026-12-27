@@ -29,4 +29,4 @@ runs:
       shell: bash
       run: |
         xcodegen generate --spec project.yml --project .
-        pod install
+        python3 tools/ci/install_pods.py

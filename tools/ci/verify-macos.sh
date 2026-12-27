@@ -21,7 +21,7 @@ report_line "## Simulator verification for $sha"
 report_line "$(xcodebuild -version | paste -sd ' ' -)"
 report_line "iOS SDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
 xcodegen generate
-pod install
+python3 "$(dirname "${BASH_SOURCE[0]}")/install_pods.py"
 workspace=WebBridgeKit.xcworkspace
 
 # The same destination and DerivedData are reused within one revision only.
