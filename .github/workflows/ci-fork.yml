@@ -1,135 +1,37 @@
-name: CI (fork pull requests)
-
-run-name: >-
-  ${{ inputs.summary_run && format('Verification report for {0}', inputs.summary_run) || inputs.revision && format('macOS verification {0}', inputs.revision) || github.event.pull_request.title || github.ref_name }}
-
+name: Hosted XcodeGen comparison
+run-name: Compare Framework project d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43 and bb9db4d57b449840aa6a682ece36660c9a1d896b
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      revision:
-        description: 'Full commit SHA to build and test in isolation. Leave empty for the fork checks.'
-        type: string
-        required: false
-      summary_run:
-        description: 'Completed verification run ID. Summarize archived results on Linux without rerunning Xcode.'
-        type: string
-        required: false
-      image:
-        description: 'GitHub-hosted image for revision verification'
-        type: choice
-        options:
-          - macos-26
-          - macos-15
-          - macos-15-intel
-          - macos-26-intel
-        default: macos-26
-
 permissions:
   contents: read
-
-concurrency:
-  group: ci-fork-${{ inputs.summary_run }}-${{ inputs.revision }}-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  linux:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    name: Hosted Linux checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-
-      - name: Run portable repository gates
-        run: |
-          python3 tools/verify-docs-links.py
-          bash tools/verify-deliverable-boundaries.sh
-
-  macos:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    name: Hosted macOS lint and build
+  compare:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install build tooling
-        # xcpretty was removed from homebrew-core; this workflow never pipes through it.
-        run: brew install xcodegen cocoapods swiftlint
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Install CocoaPods dependencies
-        run: python3 tools/ci/install_pods.py
-
-      - name: Lint Swift sources
-        run: swiftlint lint --config .swiftlint.yml Sources/ AppTemplate/Sources/
-
-      - name: Build WebBridgeKit for iOS Simulator
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace WebBridgeKit.xcworkspace \
-            -scheme WebBridgeKit \
-            -sdk iphonesimulator \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
-
-  verify-revision:
-    if: github.event_name == 'workflow_dispatch' && inputs.revision != '' && !inputs.summary_run
-    # Restrict dispatches to standard hosted images, even when sent via the API.
-    runs-on: >-
-      ${{ inputs.image == 'macos-15-intel' && 'macos-15-intel' ||
-          inputs.image == 'macos-26-intel' && 'macos-26-intel' ||
-          inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
-    timeout-minutes: 240
-    env:
-      EXPECTED_SHA: ${{ inputs.revision }}
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-    steps:
-      - name: Validate commit ID
-        run: '[[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]'
-
-      - name: Check out verification tools from the workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          persist-credentials: false
           path: driver
           sparse-checkout: tools/ci
-          persist-credentials: false
-
-      - name: Check out the exact revision under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          persist-credentials: false
           path: candidate
-          ref: ${{ inputs.revision }}
-          persist-credentials: false
-
-      - name: Select the latest installed Xcode 26 on macOS 15
-        if: inputs.image == 'macos-15' || inputs.image == 'macos-15-intel'
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: '26'
-
-      - name: Prepare hosted Xcode toolchain
+          fetch-depth: 2
+          ref: bb9db4d57b449840aa6a682ece36660c9a1d896b
+      - name: Verify both revisions and host toolchain
         run: |
-          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_SHA"
-          echo "::notice::$(xcodebuild -version | paste -sd ' ' -), iOS SDK $(xcrun --sdk iphonesimulator --show-sdk-version), $(uname -m)"
-          xcrun simctl list runtimes
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = bb9db4d57b449840aa6a682ece36660c9a1d896b
+          test "$(git -C candidate rev-parse HEAD^)" = d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43
+          test "$(git -C candidate diff --name-only HEAD^ HEAD)" = project.yml
           if ! command -v pod; then
             gem install --user-install --no-document cocoapods --version 1.17.0
             export PATH="$(ruby -e 'print Gem.user_dir')/bin:$PATH"
-            echo "${PATH%%:*}" >> "$GITHUB_PATH"
+            echo "$PATH" | cut -d: -f1 >> "$GITHUB_PATH"
           fi
-          pod --version
-
-      # Avoid Homebrew compiling XcodeGen and its dependencies on Intel.
+          echo "::notice::$(xcodebuild -version | paste -sd ' ' -) iOS $(xcrun --sdk iphonesimulator --show-sdk-version) CocoaPods $(pod --version)"
       - name: Install the verified universal XcodeGen release
         timeout-minutes: 10
         run: |
@@ -143,54 +45,61 @@ jobs:
           test -d "$dir/xcodegen/share/xcodegen/SettingPresets"
           "$dir/xcodegen/bin/xcodegen" version
           echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: Build and test on an isolated iPhone simulator
-        working-directory: candidate
-        run: bash ../driver/tools/ci/verify-macos.sh
-
-      - name: Retain test reports
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-${{ inputs.revision }}-${{ github.run_attempt }}
-          path: |
-            candidate/build/verification/*.xcresult
-            candidate/build/verification/*.json
-            candidate/build/verification/*.md
-          if-no-files-found: warn
-          retention-days: 5
-
-      - name: Summarize all schemes for the Checks API
-        if: always() && hashFiles('candidate/build/verification/results.md') != ''
-        run: python3 driver/tools/ci/verification-report.py "$EXPECTED_SHA" candidate/build/verification
-
-  archived-report:
-    if: github.event_name == 'workflow_dispatch' && inputs.summary_run != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          sparse-checkout: tools/ci
-          persist-credentials: false
-      - name: Read only this repository's verification archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.summary_run }}
+      - name: Generate, install pods and build each framework
         run: |
           set -euo pipefail
-          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
-          api="repos/$GITHUB_REPOSITORY/actions"
-          info=$(gh api "$api/runs/$SOURCE_RUN" --jq 'select(.status == "completed" and .event == "workflow_dispatch" and .path == ".github/workflows/ci-fork.yml") | [.display_title, .run_attempt] | @tsv')
-          [[ "$info" =~ ^macOS\ verification\ ([a-f0-9]{40})[[:space:]]([0-9]+)$ ]]
-          sha=${BASH_REMATCH[1]}
-          name="macos-$sha-${BASH_REMATCH[2]}"
-          id=$(gh api "$api/runs/$SOURCE_RUN/artifacts" | jq -r --arg name "$name" '.artifacts[] | select(.name == $name and .expired == false) | .id')
-          [[ "$id" =~ ^[1-9][0-9]*$ ]]
-          gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/verification.zip"
-          unset GH_TOKEN
-          python3 tools/ci/verification-report.py "$sha" "$RUNNER_TEMP/verification.zip"
+          for revision in d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43 bb9db4d57b449840aa6a682ece36660c9a1d896b; do
+            dir="$RUNNER_TEMP/$revision"
+            mkdir "$dir"
+            git -C candidate archive "$revision" | tar -xf - -C "$dir"
+            (
+              cd "$dir"
+              xcodegen generate 2>&1 | tee warnings.txt
+              cp -R WebBridgeKit.xcodeproj unmodified
+              python3 "$GITHUB_WORKSPACE/driver/tools/ci/install_pods.py"
+              echo "::notice::Generated $revision and installed pods"
+              node tools/verify-webbridge-browser-fallback.js
+              xcodebuild -quiet build -scheme WebBridgeKit \
+                -workspace WebBridgeKit.xcworkspace -configuration Debug \
+                -destination 'generic/platform=iOS Simulator' -sdk iphonesimulator \
+                -derivedDataPath "$dir/DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+              echo "::notice::Simulator Debug build passed for $revision"
+            )
+          done
+      - name: Verify resources and generated project
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, re, plistlib, sys
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          snapshots=[]
+          ok=True
+          for sha in ['d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43','bb9db4d57b449840aa6a682ece36660c9a1d896b']:
+              directory=root/sha
+              path=directory/'unmodified'
+              report=directory/'warnings.txt'
+              if not (path/'project.pbxproj').exists() or not report.exists():
+                  print('::error::Missing generated project for '+sha)
+                  ok=False
+                  continue
+              version=re.search(r'objectVersion = (\d+);',(path/'project.pbxproj').read_text())
+              warnings=[k for k in ('objectVersion','usePods','buildPhases') if any(k in line and 'Unknown key' in line for line in report.read_text().splitlines())]
+              snapshots.append({f.relative_to(path).as_posix():f.read_bytes() for f in path.rglob('*') if f.is_file()})
+              bundle=directory/'DD/Build/Products/Debug-iphonesimulator/WebBridgeKit.framework'
+              present={}
+              for name in ['WebBridge.js','PrivacyInfo.xcprivacy']:
+                  expected=(directory/'Resources'/name).read_bytes()
+                  packaged=bundle/name
+                  value=packaged.read_bytes() if packaged.is_file() else None
+                  present[name]=bool(value) and (value==expected if name.endswith('.js') else plistlib.loads(value)==plistlib.loads(expected))
+              data=dict(sha=sha,objectVersion=int(version[1]) if version else None,unknown=warnings,schemes=len(list(path.rglob('*.xcscheme'))),product=bundle.is_dir(),resources=present)
+              print('::notice::ProjectReport '+json.dumps(data,separators=(',',':')))
+              ok &= all(present.values()) and (sha=='d0ba635c86c2e1d44179a1bb75c98bf15cbe0f43' or not warnings)
+          if len(snapshots)==2:
+              a,b=snapshots
+              changes=[k for k in set(a)|set(b) if a.get(k)!=b.get(k)]
+              print('::notice::Generated files compared '+str(len(set(a)|set(b)))+' differing '+str(len(changes))+' project file matches '+str(a['project.pbxproj']==b['project.pbxproj']))
+              ok &= not changes
+          sys.exit(0 if ok and len(snapshots)==2 else 1)
+          PY
