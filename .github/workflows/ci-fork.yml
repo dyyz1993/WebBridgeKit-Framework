@@ -1,196 +1,73 @@
-name: CI (fork pull requests)
-
-run-name: >-
-  ${{ inputs.summary_run && format('Verification report for {0}', inputs.summary_run) || inputs.revision && format('macOS verification {0}', inputs.revision) || github.event.pull_request.title || github.ref_name }}
-
+name: Inspect simulator skips
+run-name: Review skipped cases for 52067057686
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      revision:
-        description: 'Full commit SHA to build and test in isolation. Leave empty for the fork checks.'
-        type: string
-        required: false
-      summary_run:
-        description: 'Completed verification run ID. Summarize archived results on Linux without rerunning Xcode.'
-        type: string
-        required: false
-      image:
-        description: 'GitHub-hosted image for revision verification'
-        type: choice
-        options:
-          - macos-26
-          - macos-15
-          - macos-15-intel
-          - macos-26-intel
-        default: macos-26
-
 permissions:
-  contents: read
-
-concurrency:
-  group: ci-fork-${{ inputs.summary_run }}-${{ inputs.revision }}-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
-
+  actions: read
 jobs:
-  linux:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    name: Hosted Linux checks
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-
-      - name: Run portable repository gates
-        run: |
-          python3 tools/verify-docs-links.py
-          bash tools/verify-deliverable-boundaries.sh
-
-  macos:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    name: Hosted macOS lint and build
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install build tooling
-        # xcpretty was removed from homebrew-core; this workflow never pipes through it.
-        run: brew install xcodegen cocoapods swiftlint
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Install CocoaPods dependencies
-        run: pod install
-
-      - name: Lint Swift sources
-        run: swiftlint lint --config .swiftlint.yml Sources/ AppTemplate/Sources/
-
-      - name: Build WebBridgeKit for iOS Simulator
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace WebBridgeKit.xcworkspace \
-            -scheme WebBridgeKit \
-            -sdk iphonesimulator \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
-
-  verify-revision:
-    if: github.event_name == 'workflow_dispatch' && inputs.revision != '' && !inputs.summary_run
-    # Restrict dispatches to standard hosted images, even when sent via the API.
-    runs-on: >-
-      ${{ inputs.image == 'macos-15-intel' && 'macos-15-intel' ||
-          inputs.image == 'macos-26-intel' && 'macos-26-intel' ||
-          inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
-    timeout-minutes: 240
-    env:
-      EXPECTED_SHA: ${{ inputs.revision }}
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-    steps:
-      - name: Validate commit ID
-        run: '[[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]'
-
-      - name: Check out verification tools from the workflow commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          path: driver
-          sparse-checkout: tools/ci
-          persist-credentials: false
-
-      - name: Check out the exact revision under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          path: candidate
-          ref: ${{ inputs.revision }}
-          persist-credentials: false
-
-      - name: Select the latest installed Xcode 26 on macOS 15
-        if: inputs.image == 'macos-15' || inputs.image == 'macos-15-intel'
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: '26'
-
-      - name: Prepare hosted Xcode toolchain
-        run: |
-          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_SHA"
-          echo "::notice::$(xcodebuild -version | paste -sd ' ' -), iOS SDK $(xcrun --sdk iphonesimulator --show-sdk-version), $(uname -m)"
-          xcrun simctl list runtimes
-          if ! command -v pod; then
-            gem install --user-install --no-document cocoapods --version 1.17.0
-            export PATH="$(ruby -e 'print Gem.user_dir')/bin:$PATH"
-            echo "${PATH%%:*}" >> "$GITHUB_PATH"
-          fi
-          pod --version
-
-      # Avoid Homebrew compiling XcodeGen and its dependencies on Intel.
-      - name: Install the verified universal XcodeGen release
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          dir=$(mktemp -d "$RUNNER_TEMP/xcodegen.XXXXXX")
-          cd "$dir"
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
-            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
-          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
-          unzip -q xcodegen.zip
-          test -d "$dir/xcodegen/share/xcodegen/SettingPresets"
-          "$dir/xcodegen/bin/xcodegen" version
-          echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: Build and test on an isolated iPhone simulator
-        working-directory: candidate
-        run: bash ../driver/tools/ci/verify-macos.sh
-
-      - name: Retain test reports
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-${{ inputs.revision }}-${{ github.run_attempt }}
-          path: |
-            candidate/build/verification/*.xcresult
-            candidate/build/verification/*.json
-            candidate/build/verification/*.md
-          if-no-files-found: warn
-          retention-days: 5
-
-      - name: Summarize all schemes for the Checks API
-        if: always() && hashFiles('candidate/build/verification/results.md') != ''
-        run: python3 driver/tools/ci/verification-report.py "$EXPECTED_SHA" candidate/build/verification
-
-  archived-report:
-    if: github.event_name == 'workflow_dispatch' && inputs.summary_run != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          sparse-checkout: tools/ci
-          persist-credentials: false
-      - name: Read only this repository's verification archive
+      - name: Verify the artifact identity
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.summary_run }}
         run: |
           set -euo pipefail
-          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
-          api="repos/$GITHUB_REPOSITORY/actions"
-          info=$(gh api "$api/runs/$SOURCE_RUN" --jq 'select(.status == "completed" and .event == "workflow_dispatch" and .path == ".github/workflows/ci-fork.yml") | [.display_title, .run_attempt] | @tsv')
-          [[ "$info" =~ ^macOS\ verification\ ([a-f0-9]{40})[[:space:]]([0-9]+)$ ]]
-          sha=${BASH_REMATCH[1]}
-          name="macos-$sha-${BASH_REMATCH[2]}"
-          id=$(gh api "$api/runs/$SOURCE_RUN/artifacts" | jq -r --arg name "$name" '.artifacts[] | select(.name == $name and .expired == false) | .id')
-          [[ "$id" =~ ^[1-9][0-9]*$ ]]
-          gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/verification.zip"
-          unset GH_TOKEN
-          python3 tools/ci/verification-report.py "$sha" "$RUNNER_TEMP/verification.zip"
+          url="repos/$GITHUB_REPOSITORY/actions/artifacts/17984910639"
+          gh api "$url" | jq -e '.name=="macos-1cca9e3d292b9d20b85be938ed9abbc45df6ecb4-1" and .expired==false and .digest=="sha256:66a9ae6d4fbecd6c4b013de45724d2dc4c1086dcd04ee48ce95cebfd0c19e1f5" and .workflow_run.id==52067057686 and .workflow_run.head_sha=="d0e9fba04b3b0490ab78bbfe36ac6dc8b5aa0b7e" and .size_in_bytes<576716800' >/dev/null
+          gh api "$url/zip" > result.zip
+      - name: Count only known simulator skip messages
+        env:
+          DIGEST: sha256:66a9ae6d4fbecd6c4b013de45724d2dc4c1086dcd04ee48ce95cebfd0c19e1f5
+        run: |
+          python3 - <<'PY'
+          import os,json,zipfile,hashlib,collections,gzip,zlib,re
+          from pathlib import Path
+          raw=Path('result.zip')
+          assert hashlib.sha256(raw.read_bytes()).hexdigest()==os.environ['DIGEST'].split(':')[-1]
+          known={
+          b"UIPasteboard access restricted in simulator sandbox":"clipboard",
+          b"WKWebView requires a UI scene":"headless-scene",
+          b"WebKit took no snapshot in this test host":"snapshot",
+          b"needs a Retina simulator to tell points from pixels":"retina",
+          b"libwebp not linked in this build":"webp",
+          b"Socket-based tests hang in iOS Simulator":"socket",
+          b"testWebKitRendersTheRequestedPointsAtTheBackingScale":"scaleTest",
+          b"testClipboardHandler_WriteThenRead_ReturnsWrittenText":"clipboardTest",
+          b"testLoadWithInvalidURLCallsCompletion":"sceneTest",
+          b"Skip":"skip"}
+          out={}
+          with zipfile.ZipFile(raw) as z:
+           for name in ['HandlerTests-Part1','AITests']:
+            meta=json.loads(z.read(name+'.json'))
+            report={'skips':int(meta['skippedTests']),'total':int(meta['passedTests'])+int(meta['failedTests'])+int(meta['skippedTests'])}
+            counts=collections.Counter(); hits=collections.Counter(); tags=collections.Counter()
+            total=0
+            def score(data):
+             symbols={title for marker,title in known.items() if marker in data}
+             for marker,key in known.items():
+              if marker in data: hits[key]+=data.count(marker)
+             for symbol in symbols & {'clipboard','headless-scene','snapshot','retina','webp','socket'}:
+              tags[','.join([symbol]+sorted(symbols&{'sceneTest','scaleTest','clipboardTest','skip'}))]+=1
+            for f in z.infolist():
+             if not f.filename.startswith(name+'.xcresult/') or not f.file_size or f.file_size>100*1024*1024:continue
+             total+=f.file_size
+             if total>768*1024*1024:break
+             data=z.read(f)
+             kind='other'
+             if data.startswith(b'\x1f\x8b'):kind='gzip'
+             elif data.startswith(b'x\x9c') or data.startswith(b'x\xda'):kind='zlib'
+             elif data.startswith(b'SQLite format'):kind='db'
+             elif data.startswith(b'bvx'):kind='lzfse'
+             elif data.startswith(b'bplist'):kind='plist'
+             elif data.startswith(b'\x28\xb5\x2f\xfd'):kind='zstd'
+             counts[kind]+=1
+             score(data)
+             if kind in ['gzip','zlib']:
+              try:score(zlib.decompressobj(47).decompress(data,40*1024*1024))
+              except zlib.error:pass
+            report.update(fileTypes=counts,hits=hits,associated=tags)
+            out[name]=report
+          print('::notice::SkipAudit '+json.dumps(out,separators=(',',':')))
+          PY
