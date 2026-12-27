@@ -105,6 +105,16 @@ jobs:
               return ' '.join(value.split())[:410]
           if not os.path.isfile("result.zip"):
               sys.exit("Archive missing")
+          import zlib
+          rows=set()
+          kinds=["InvalidTransition","webViewWebContentProcessDidTerminate","WebProcessProxy::didClose","processDidTerminate","ProcessAssertion","invalidated","failed(deinit)","WebContent process","WebProcessProxy::processDidTerminate","Failed to launch","provisional load","probe evaluated","documentLoadTimedOut","WebKitErrorDomain","WKErrorDomain","RBSServiceErrorDomain"]
+          counts={k:0 for k in kinds}
+          def timings(raw):
+              for k in kinds:
+                  counts[k]+=raw.count(k.encode())
+              for match in re.finditer(rb'(testImmersiveScript[A-Za-z]{5,75})[^\r\n\x00]{0,80}?(failed|passed) \(([0-9]{1,4}\.[0-9]{1,5}) seconds\)', raw):
+                  rows.add(tuple(s.decode() for s in match.groups()))
+          timings(open("run.log","rb").read(5_000_000))
           with zipfile.ZipFile('result.zip') as z:
               assert z.getinfo('results.md').file_size < 1024*1024
               summary=z.read("results.md").decode().splitlines()
@@ -124,6 +134,17 @@ jobs:
                       test=str(item.get('testIdentifierString') or item.get('testName') or '')
                       ident=re.sub(r'[^a-zA-Z0-9./()_ -]','',test)[:220]
                       cases.append([key,ident,clean(item.get('failureText',''))])
+              scanned=0
+              for entry in z.infolist():
+                  if not entry.filename.startswith("CoreTests.xcresult/") or entry.file_size > 5_000_000:continue
+                  if scanned>110_000_000:break
+                  raw=z.read(entry)
+                  if raw.startswith(b"\x1f\x8b"):
+                      try:raw=zlib.decompressobj(31).decompress(raw,5_000_000)
+                      except zlib.error:continue
+                  scanned+=len(raw)
+                  timings(raw)
+              notice("LayoutTimings",dict(rows=sorted(rows)[:10],bytes=scanned,signals=counts))
               notice("CaseCount",dict(sha=os.environ['SHA'],tests=data,count=len(cases)))
               blocks=[[]]
               limit=3400//max(1,(len(cases)+8)//9)-2
