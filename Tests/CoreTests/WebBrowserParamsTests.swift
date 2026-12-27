@@ -160,7 +160,7 @@ final class WebBrowserParamsTests: XCTestCase {
         reportScript: String = WebBrowserParamsTests.probeReportScript
     ) async throws -> [String: Any] {
         let deadline = ProcessInfo.processInfo.systemUptime + 30
-        let (webView, signal) = try await startLayoutView()
+        let (webView, signal) = try await startLayoutView(until: deadline)
         let controller = webView.configuration.userContentController
         defer {
             controller.removeScriptMessageHandler(forName: "layoutReady")
@@ -218,10 +218,10 @@ final class WebBrowserParamsTests: XCTestCase {
         }
     }
 
-    /// An initial WebContent launch can fail before navigation. Only the empty
-    /// startup document is replaceable. A new view owns a new message receiver.
+    /// Start a second empty page if WebContent is slow. Keep the first one
+    /// eligible until either is ready or the shared document deadline expires.
     @MainActor
-    private func startLayoutView() async throws -> (WKWebView, LayoutSignal) {
+    private func startLayoutView(until deadline: TimeInterval) async throws -> (WKWebView, LayoutSignal) {
         let script = WKUserScript(source: """
         window.addEventListener('load', function () {
           const stage = document.documentElement.getAttribute('data-layout-probe');
@@ -230,29 +230,32 @@ final class WebBrowserParamsTests: XCTestCase {
           }
         }, { once: true });
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        for _ in 0..<2 {
-            let configuration = WKWebViewConfiguration()
-            let signal = LayoutSignal()
-            let controller = configuration.userContentController
-            controller.add(signal, name: "layoutReady")
-            controller.addUserScript(script)
-            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
-            var keepView = false
-            defer {
-                if !keepView {
-                    controller.removeScriptMessageHandler(forName: "layoutReady")
-                    view.stopLoading()
-                }
+        var pending: [(view: WKWebView, signal: LayoutSignal)] = []
+        defer {
+            for (view, _) in pending {
+                view.configuration.userContentController.removeScriptMessageHandler(forName: "layoutReady")
+                view.stopLoading()
             }
-            view.loadHTMLString("<!doctype html><html data-layout-probe='start'><body></body></html>", baseURL: nil)
-            let deadline = ProcessInfo.processInfo.systemUptime + 5
-            while !signal.started && ProcessInfo.processInfo.systemUptime < deadline {
-                try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let fallbackTime = ProcessInfo.processInfo.systemUptime + 5
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            try Task.checkCancellation()
+            if let ready = pending.firstIndex(where: { $0.signal.started }) {
+                // Transfer only the selected view to immersiveProbe for the real document.
+                return pending.remove(at: ready)
             }
-            if signal.started {
-                keepView = true
-                return (view, signal)
+            if pending.isEmpty || (pending.count == 1 && ProcessInfo.processInfo.systemUptime >= fallbackTime) {
+                let configuration = WKWebViewConfiguration()
+                let signal = LayoutSignal()
+                let controller = configuration.userContentController
+                controller.add(signal, name: "layoutReady")
+                controller.addUserScript(script)
+                let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
+                pending.append((view, signal))
+                view.loadHTMLString("<!doctype html><html data-layout-probe='start'><body></body></html>", baseURL: nil)
             }
+            try await Task.sleep(nanoseconds: 50_000_000)
         }
         throw LayoutError.webContentUnavailable
     }
