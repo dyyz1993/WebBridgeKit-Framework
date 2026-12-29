@@ -11,8 +11,6 @@ import RxSwift
 import UIKit
 import WebKit
 
-private class WebBrowserBundleFinder {}
-
 /// 浏览器 ViewModel
 public class WebBrowserViewModel: ViewModel {
 
@@ -271,15 +269,13 @@ extension WKWebViewConfiguration {
         let userContentController = WKUserContentController()
         let bridge = WebJavaScriptBridge()
         if WebBridgeHostCapabilityPolicy.nativeBridgeEnabled {
-            if let scriptURL = Bundle(for: WebBrowserBundleFinder.self)
-                .url(forResource: "WebBridgeKitResources", withExtension: "bundle")
-                .flatMap({ Bundle(url: $0) })?
-                .url(forResource: "WebBridge", withExtension: "js"),
-               let script = try? String(contentsOf: scriptURL) {
+            if let script = WebBridgeResources.bridgeScript() {
                 let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
                 userContentController.addUserScript(userScript)
+                userContentController.add(bridge, name: "BarkBridge")
+            } else {
+                WebBridgeLogger.shared.log(.error, "WebBridge.js is missing or unreadable. BarkBridge disabled.")
             }
-            userContentController.add(bridge, name: "BarkBridge")
         }
 
         config.userContentController = userContentController
