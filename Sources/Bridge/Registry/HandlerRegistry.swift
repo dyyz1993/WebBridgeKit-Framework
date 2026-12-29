@@ -14,7 +14,8 @@ public class HandlerRegistry {
     private var handlers: [String: HandlerMeta] = [:]
     private let lock = NSLock()
 
-    private init() {}
+    // Internal construction lets independent consumers use an isolated registry.
+    init() {}
 
     // MARK: - Registration
 
