@@ -1,7 +1,7 @@
 name: CI (fork pull requests)
 
 run-name: >-
-  ${{ inputs.revision && format('macOS verification {0}', inputs.revision) || github.event.pull_request.title || github.ref_name }}
+  ${{ inputs.summary_run && format('Verification report for {0}', inputs.summary_run) || inputs.revision && format('macOS verification {0}', inputs.revision) || github.event.pull_request.title || github.ref_name }}
 
 on:
   pull_request:
@@ -10,6 +10,10 @@ on:
     inputs:
       revision:
         description: 'Full commit SHA to build and test in isolation. Leave empty for the fork checks.'
+        type: string
+        required: false
+      summary_run:
+        description: 'Completed verification run ID. Summarize archived results on Linux without rerunning Xcode.'
         type: string
         required: false
       image:
@@ -24,12 +28,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-fork-${{ inputs.revision }}-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref || github.ref }}
+  group: ci-fork-${{ inputs.summary_run }}-${{ inputs.revision }}-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     name: Hosted Linux checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -45,7 +49,7 @@ jobs:
           bash tools/verify-deliverable-boundaries.sh
 
   macos:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.revision) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+    if: (github.event_name == 'workflow_dispatch' && !inputs.revision && !inputs.summary_run) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     name: Hosted macOS lint and build
     runs-on: macos-26
     timeout-minutes: 45
@@ -77,7 +81,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO
 
   verify-revision:
-    if: github.event_name == 'workflow_dispatch' && inputs.revision != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.revision != '' && !inputs.summary_run
     runs-on: ${{ inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 240
     env:
@@ -132,3 +136,37 @@ jobs:
             candidate/build/verification/*.md
           if-no-files-found: warn
           retention-days: 5
+
+      - name: Summarize all schemes for the Checks API
+        if: always() && hashFiles('candidate/build/verification/results.md') != ''
+        run: python3 driver/tools/ci/verification-report.py "$EXPECTED_SHA" candidate/build/verification
+
+  archived-report:
+    if: github.event_name == 'workflow_dispatch' && inputs.summary_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Read only this repository's verification archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.summary_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          info=$(gh api "$api/runs/$SOURCE_RUN" --jq 'select(.status == "completed" and .event == "workflow_dispatch" and .path == ".github/workflows/ci-fork.yml") | [.display_title, .run_attempt] | @tsv')
+          [[ "$info" =~ ^macOS\ verification\ ([a-f0-9]{40})[[:space:]]([0-9]+)$ ]]
+          sha=${BASH_REMATCH[1]}
+          name="macos-$sha-${BASH_REMATCH[2]}"
+          id=$(gh api "$api/runs/$SOURCE_RUN/artifacts" | jq -r --arg name "$name" '.artifacts[] | select(.name == $name and .expired == false) | .id')
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/verification.zip"
+          unset GH_TOKEN
+          python3 tools/ci/verification-report.py "$sha" "$RUNNER_TEMP/verification.zip"
