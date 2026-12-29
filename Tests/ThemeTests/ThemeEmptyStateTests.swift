@@ -209,8 +209,9 @@ final class ThemeEmptyStateTests: XCTestCase {
 
         let imageView = empty.subviews.first as? UIImageView
         XCTAssertNotNil(imageView)
-        XCTAssertEqual(imageView?.bounds.width ?? 0, 64, accuracy: 0.1, "Icon should be 64x64 points")
-        XCTAssertEqual(imageView?.bounds.height ?? 0, 64, accuracy: 0.1)
+        let iconSize = ThemeTokens.ComponentContract.EmptyState.iconSize
+        XCTAssertEqual(imageView?.bounds.width ?? 0, iconSize, accuracy: 0.1)
+        XCTAssertEqual(imageView?.bounds.height ?? 0, iconSize, accuracy: 0.1)
     }
 
     func testIconTintColor() {
@@ -257,7 +258,8 @@ final class ThemeEmptyStateTests: XCTestCase {
 
         let titleLabel = empty.subviews[1] as? UILabel
         XCTAssertNotNil(titleLabel)
-        XCTAssertEqual(titleLabel?.frame.minY ?? 0, 64 + ThemeTokens.Spacing.md, accuracy: 1, "Title should be below icon with md spacing")
+        let expectedTitleY = ThemeTokens.ComponentContract.EmptyState.iconSize + ThemeTokens.Spacing.md
+        XCTAssertEqual(titleLabel?.frame.minY ?? 0, expectedTitleY, accuracy: 1, "Title should be below icon with md spacing")
     }
 
     func testDescriptionConstraints() {
