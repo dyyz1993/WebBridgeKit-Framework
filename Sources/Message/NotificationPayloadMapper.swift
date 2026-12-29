@@ -26,6 +26,13 @@ public enum NotificationPayloadMapper {
         }
     }
 
+    /// Use the same wire source for inbox delivery, banner taps and withdrawals.
+    public static func sourceChannel(in userInfo: [AnyHashable: Any]) -> String {
+        (userInfo["drelSourceChannel"] as? String)
+            ?? (userInfo["channel"] as? String)
+            ?? "apns"
+    }
+
     /// - Parameter deliveredAt: When the system says the push reached this
     ///   device (`UNNotification.date`). An extension record carries its own
     ///   delivery time, so only a payload without either source is stamped
@@ -63,9 +70,7 @@ public enum NotificationPayloadMapper {
             body: userInfo["body"] as? String ?? fallbacks.body ?? "",
             markdown: markdown,
             subtitle: userInfo["subtitle"] as? String ?? fallbacks.subtitle,
-            channel: (userInfo["drelSourceChannel"] as? String)
-                ?? (userInfo["channel"] as? String)
-                ?? "apns",
+            channel: sourceChannel(in: userInfo),
             category: userInfo["category"] as? String,
             priority: messagePriority(for: level),
             sound: userInfo["sound"] as? String,

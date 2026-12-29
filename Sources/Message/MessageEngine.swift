@@ -29,6 +29,7 @@ public actor MessageEngine: MessageEngineProtocol {
 
     private var channels: [String: any MessageChannel] = [:]
     private var store: any MessageStore
+    private var channelAliases: [String: String] = [:]
     private var router: MessageRouter
     private var handlers: [String: MessageHandler] = [:]
     private var statistics: MessageStatistics
@@ -102,9 +103,17 @@ public actor MessageEngine: MessageEngineProtocol {
 
     // MARK: - Store Management
 
-    /// Set custom message store
+    /// Set a custom message store with independent channel identities.
     public func setStore(_ store: any MessageStore) {
+        setStore(store, channelAliases: [:])
+    }
+
+    /// Group legacy channel names with their canonical source for updates and
+    /// withdrawals. Keys are exact aliases and values are final channel names.
+    /// Stored payloads and channel statistics retain the original wire name.
+    public func setStore(_ store: any MessageStore, channelAliases: [String: String]) {
         self.store = store
+        self.channelAliases = channelAliases
     }
 
     // MARK: - Handler Management
@@ -156,7 +165,11 @@ public actor MessageEngine: MessageEngineProtocol {
 
     /// Receive and process an incoming message
     public func receive(_ payload: MessagePayload) async throws {
-        let existingMessage = await findExistingMessage(for: payload)
+        // Keep this delivery on one store even if the host switches stores mid-await.
+        let store = self.store
+        let existingMessage = await Self.findExistingMessage(
+            for: payload, in: store, channelAliases: channelAliases
+        )
 
         if let existingMessage,
            let currentRevision = existingMessage.payload.revision,
@@ -241,11 +254,18 @@ public actor MessageEngine: MessageEngineProtocol {
         onMessageReceived?(storedMessage)
     }
 
-    private func findExistingMessage(for payload: MessagePayload) async -> StoredMessage? {
+    private static func findExistingMessage(
+        for payload: MessagePayload,
+        in store: any MessageStore,
+        channelAliases: [String: String]
+    ) async -> StoredMessage? {
         let messages = await store.getAll()
+        let source = channelAliases[payload.channel] ?? payload.channel
         let identity = payload.updateIdentity
         return messages.first { message in
-            message.payload.updateIdentity == identity || message.payload.id == payload.id
+            let previous = message.payload
+            guard (channelAliases[previous.channel] ?? previous.channel) == source else { return false }
+            return previous.updateIdentity == identity || previous.id == payload.id
         }
     }
 
