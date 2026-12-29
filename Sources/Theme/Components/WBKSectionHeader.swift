@@ -68,7 +68,7 @@ public final class WBKSectionHeader: UIView {
         get { subtitleLabel.text }
         set {
             subtitleLabel.text = newValue
-            subtitleLabel.isHidden = (newValue == nil || newValue!.isEmpty)
+            subtitleLabel.isHidden = newValue?.isEmpty ?? true
         }
     }
 
