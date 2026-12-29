@@ -85,15 +85,44 @@ final class WebVideoPickTests: XCTestCase {
         XCTAssertEqual(idle?["status"] as? String, "idle")
     }
 
-    func testRejectsUnsupportedExportWithoutPresenting() {
+    func testInvalidPresetIsRejectedBeforePresenting() {
         let handler = makeHandler()
-        var presented = 0
-        handler.presenter = { _ in presented += 1 }
-        handler.isExportSupported = { _ in false }
-        let payload = handle(handler, [:])
-        XCTAssertEqual(payload["code"] as? Int, 422)
-        XCTAssertEqual(payload["error"] as? String, "ENCODE_UNSUPPORTED")
-        XCTAssertEqual(presented, 0)
+        handler.presenter = { _ in XCTFail("Invalid parameters must not open the picker") }
+        handler.isExportSupported = { _ in
+            XCTFail("No source file was selected")
+            return false
+        }
+
+        let payload = handle(handler, ["preset": "gif"])
+        XCTAssertEqual(payload["code"] as? Int, 400)
+        XCTAssertEqual(payload["error"] as? String, "INVALID_PARAMS")
+        XCTAssertEqual(payload["fields"] as? [String], ["preset"])
+    }
+
+    func testUnsupportedExportIsRejectedForTheSelectedFile() {
+        let handler = makeHandler()
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("selected-\(UUID().uuidString).mov")
+        handler.presenter = { _ in XCTFail("The picker must not reopen after selection") }
+        handler.isExportSupported = { url in
+            XCTAssertEqual(url, source)
+            return false
+        }
+
+        let done = expectation(description: "unsupported export")
+        done.assertForOverFulfill = true
+        let task = VideoPickTask(id: UUID().uuidString, appID: "test.video", request: .init(options: .default)) { value in
+            let payload = value as? [String: Any]
+            XCTAssertEqual(payload?["success"] as? Bool, false)
+            XCTAssertEqual(payload?["code"] as? Int, 422)
+            XCTAssertEqual(payload?["error"] as? String, "ENCODE_UNSUPPORTED")
+            XCTAssertEqual(payload?["format"] as? String, "mp4")
+            done.fulfill()
+        }
+        withExtendedLifetime(handler) {
+            handler.pickedFile(task, url: source)
+            wait(for: [done], timeout: 2)
+        }
+        XCTAssertNil(task.takeCompletion())
     }
 
     func testCapabilityMappingFollowsTheRequestedSource() {
