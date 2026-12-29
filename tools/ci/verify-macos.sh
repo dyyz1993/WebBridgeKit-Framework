@@ -47,20 +47,7 @@ run_xcode() {
     fi
     if [[ $1 == test ]]; then
         if ! xcrun xcresulttool get test-results summary --path "$bundle" > "$out/$name.json" ||
-           ! python3 - "$out/$name.json" "$name" "$report" <<'PY'
-import json, os, sys
-from pathlib import Path
-data = json.loads(Path(sys.argv[1]).read_text())
-passed, failed, skipped = (data[k + "Tests"] for k in ("passed", "failed", "skipped"))
-text = f"{sys.argv[2]} — {passed} passed, {failed} failed, {skipped} skipped"
-print(f"::notice::{text}")
-for path in [sys.argv[3], os.environ.get("GITHUB_STEP_SUMMARY")]:
-    if path:
-        with open(path, "a") as report:
-            print(f"- {text}", file=report)
-if failed or not passed or data.get("result") != "Passed":
-    sys.exit(1)
-PY
+           ! python3 "$(dirname "${BASH_SOURCE[0]}")/report-xcresult.py" "$out/$name.json" "$name" "$report"
         then
             status=1
         fi
@@ -84,29 +71,7 @@ done
 
 # Create a disposable device compatible with an installed runtime. Never erase
 # or change a developer's existing simulator, including on a local Mac.
-udid=$(python3 - <<'PY'
-import json, os, subprocess, sys
-
-def simctl(*args):
-    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=180).strip()
-
-devices = json.loads(simctl("list", "devices", "available", "-j"))["devices"]
-options = []
-for runtime, items in devices.items():
-    if ".iOS-" not in runtime:
-        continue
-    version = tuple(int(part) for part in runtime.split(".iOS-")[-1].split("-"))
-    for item in items:
-        model = item.get("deviceTypeIdentifier", "")
-        if ".iPhone-" in model and item.get("isAvailable"):
-            options.append((version, runtime, model))
-if not options:
-    sys.exit("No installed iPhone simulator runtime. Tests cannot run.")
-_, runtime, model = max(options)
-print(f"Testing on {runtime} {model}", file=sys.stderr)
-print(simctl("create", f"PR-check-{os.getpid()}", model, runtime))
-PY
-)
+udid=$(python3 "$(dirname "${BASH_SOURCE[0]}")/create-simulator.py")
 [[ "$udid" =~ ^[A-Fa-f0-9-]{36}$ ]] || { echo 'Could not create simulator' >&2; exit 1; }
 cleanup() {
     xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true

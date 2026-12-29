@@ -21,7 +21,7 @@ case "$name $1" in
                 if [[ $CASE == no-simulator ]]; then
                     echo '{"devices":{}}'
                 else
-                    echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-1":[{"isAvailable":true,"deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"}]}}'
+                    echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-1":[{"isAvailable":true,"udid":"AB012345-6789-ABCD-EF01-234567890123","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"}]}}'
                 fi ;;
             create) echo 'AB012345-6789-ABCD-EF01-234567890123' ;;
             bootstatus) [[ $CASE != boot-failed ]] || exit 3 ;;
