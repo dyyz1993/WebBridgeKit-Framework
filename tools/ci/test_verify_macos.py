@@ -11,6 +11,11 @@ set -eu
 name=$(basename "$0")
 echo "$name $*" >> "$CALLS"
 case "$name $1" in
+    "pod install")
+        if [[ $CASE == pod-failed ]]; then
+            echo 'Could not find compatible versions' >&2
+            exit 31
+        fi ;;
     "git rev-parse") echo "$EXPECTED_SHA" ;;
     "git -C") [[ $3 != rev-parse ]] || echo "$EXPECTED_SHA" ;;
     "xcrun --sdk") echo 26.1 ;;
@@ -62,6 +67,13 @@ class DriverTests(unittest.TestCase):
                                   env=env, cwd=work, text=True, capture_output=True)
             self.assertEqual(proc.returncode == 0, case == "ok", (case, proc.stderr, proc.stdout[-500:]))
             log = calls.read_text()
+            if case == "pod-failed":
+                self.assertEqual(proc.returncode, 31)
+                self.assertEqual(log.count("pod install"), 1)
+                self.assertNotIn("xcodebuild -quiet", log)
+                self.assertNotIn("simctl create", log)
+                self.assertIn("::error::CocoaPods installation failed", proc.stderr)
+                return
             self.assertIn("xcodebuild -quiet build", log)
             if case != "no-simulator":
                 self.assertIn("xcrun simctl delete AB012345-6789-ABCD-EF01-234567890123", log)
@@ -73,7 +85,7 @@ class DriverTests(unittest.TestCase):
                 self.assertIn("xcrun xcresulttool get test-results summary", log)
 
     def test_verification(self):
-        for case in ["ok", "no-simulator", "boot-failed", "zero", "red", "no-report", "test-failed", "build-failed"]:
+        for case in ["ok", "pod-failed", "no-simulator", "boot-failed", "zero", "red", "no-report", "test-failed", "build-failed"]:
             with self.subTest(case=case):
                 self.check_case(case)
 
