@@ -9,7 +9,28 @@ import UIKit
 import WebKit
 import AVFoundation
 
-// Framework imports
+protocol SpeechPlayback: AnyObject {
+    var isSpeaking: Bool { get }
+    func play(text: String, language: String, rate: Float)
+    func stop()
+}
+
+private final class SystemSpeechPlayback: SpeechPlayback {
+    private let synthesizer = AVSpeechSynthesizer()
+
+    var isSpeaking: Bool { synthesizer.isSpeaking }
+
+    func play(text: String, language: String, rate: Float) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        utterance.rate = rate
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+}
 
 /// 语音合成 (TTS) Handler
 /// 支持：文本转语音播报
@@ -17,7 +38,17 @@ public class WebSpeechSynthesisHandler: BaseWebNativeHandler {
 
     // MARK: - Properties
 
-    private let synthesizer = AVSpeechSynthesizer()
+    private let playback: SpeechPlayback
+
+    public override init() {
+        playback = SystemSpeechPlayback()
+        super.init()
+    }
+
+    init(playback: SpeechPlayback) {
+        self.playback = playback
+        super.init()
+    }
 
     // MARK: - Handle
 
@@ -60,15 +91,11 @@ public class WebSpeechSynthesisHandler: BaseWebNativeHandler {
         runOnMainThread { [weak self] in
             guard let self = self else { return }
 
-            if self.synthesizer.isSpeaking {
-                self.synthesizer.stopSpeaking(at: .immediate)
+            if self.playback.isSpeaking {
+                self.playback.stop()
             }
 
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = AVSpeechSynthesisVoice(language: lang)
-            utterance.rate = rate
-
-            self.synthesizer.speak(utterance)
+            self.playback.play(text: text, language: lang, rate: rate)
             WebBridgeLogger.shared.log(.info, "[WebSpeechSynthesisHandler] Speaking: \(text)")
             self.resolve(["status": "speaking"], completion: completion)
         }
@@ -80,7 +107,7 @@ public class WebSpeechSynthesisHandler: BaseWebNativeHandler {
      */
     private func stop(completion: @escaping (Any) -> Void) {
         runOnMainThread { [weak self] in
-            self?.synthesizer.stopSpeaking(at: .immediate)
+            self?.playback.stop()
             self?.resolve(["status": "stopped"], completion: completion)
         }
     }
