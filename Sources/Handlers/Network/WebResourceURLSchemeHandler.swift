@@ -79,7 +79,7 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
         NSLog("[WebResourceURLSchemeHandler] Handling request: \(url.absoluteString)")
 
         // Deliver resource (from cache or download)
-        deliverCachedResource(task: urlSchemeTask, cacheID: cacheID, relativePath: relativePath, taskID: taskID)
+        deliverCachedResource(task: urlSchemeTask, url: url, cacheID: cacheID, relativePath: relativePath, taskID: taskID)
     }
 
     public func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
@@ -118,21 +118,24 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Delivers a cached resource or initiates download if not cached
     /// - Parameters:
     ///   - task: The URL scheme task
+    ///   - url: Validated request URL
     ///   - cacheID: The cache identifier
     ///   - relativePath: The relative path to the resource
     ///   - taskID: Unique task identifier
     private func deliverCachedResource(
         task: WKURLSchemeTask,
+        url: URL,
         cacheID: String,
         relativePath: String,
         taskID: String
     ) {
+        defer { tasksQueue.sync { activeTasks[taskID] = nil } }
         // Try to get resource from WebResourceCacheManager
         if let cached = resourceCacheManager.getResource(cacheID: cacheID, relativePath: relativePath) {
             NSLog("[WebResourceURLSchemeHandler] Cache HIT: \(cacheID)/\(relativePath)")
 
-            let response = HTTPURLResponse(
-                url: task.request.url!,
+            guard let response = HTTPURLResponse(
+                url: url,
                 statusCode: 200,
                 httpVersion: "HTTP/1.1",
                 headerFields: [
@@ -140,15 +143,14 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
                     "Cache-Control": "public, max-age=31536000",
                     "Content-Length": "\(cached.data.count)"
                 ]
-            )!
+            ) else {
+                task.didFailWithError(URLError(.badServerResponse))
+                return
+            }
 
             task.didReceive(response)
             task.didReceive(cached.data)
             task.didFinish()
-
-            tasksQueue.sync {
-                activeTasks[taskID] = nil
-            }
 
         } else {
             NSLog("[WebResourceURLSchemeHandler] Cache MISS: \(cacheID)/\(relativePath)")
@@ -156,9 +158,6 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
             // Cache miss - return 404 to let the system handle it
             // The resource should have been pre-cached when the manifest was loaded
             sendErrorResponse(task: task, statusCode: 404, description: "Resource not found in cache")
-            tasksQueue.sync {
-                activeTasks[taskID] = nil
-            }
         }
     }
 
@@ -167,10 +166,11 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Sends error response to URL scheme task
     private func sendErrorResponse(task: WKURLSchemeTask, statusCode: Int, description: String) {
         guard let url = task.request.url else {
+            task.didFailWithError(URLError(.badURL))
             return
         }
 
-        let response = HTTPURLResponse(
+        guard let response = HTTPURLResponse(
             url: url,
             statusCode: statusCode,
             httpVersion: "HTTP/1.1",
@@ -178,7 +178,10 @@ public class WebResourceURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 "Content-Type": "text/plain; charset=utf-8",
                 "X-Error": description
             ]
-        )!
+        ) else {
+            task.didFailWithError(URLError(.badServerResponse))
+            return
+        }
 
         let errorData = description.data(using: .utf8) ?? Data()
 
