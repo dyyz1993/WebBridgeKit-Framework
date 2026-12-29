@@ -186,10 +186,11 @@ public class QRScannerViewController: UIViewController {
             return
         }
 
-        previewLayer = AVCaptureVideoPreviewLayer(session: captureSession)
-        previewLayer?.frame = view.layer.bounds
-        previewLayer?.videoGravity = .resizeAspectFill
-        previewView.layer.addSublayer(previewLayer!)
+        let preview = AVCaptureVideoPreviewLayer(session: captureSession)
+        preview.frame = view.layer.bounds
+        preview.videoGravity = .resizeAspectFill
+        previewLayer = preview
+        previewView.layer.addSublayer(preview)
     }
 
     // MARK: - Scanning

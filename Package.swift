@@ -44,11 +44,17 @@ let package = Package(
                 .product(name: "RealmSwift", package: "realm-swift"),
                 "ZIPFoundation"
             ],
-            path: "Sources",
-            exclude: ["Message"],
+            path: ".",
+            exclude: [
+                "Sources/Message", "AppTemplate", "Tests", "tools", "scripts", "docs", "test_resources",
+                "Resources/Info.plist", "Resources/js", "AGENTS.md", "CODEOWNERS", "CODE_OF_CONDUCT.md",
+                "CONTRIBUTING.md", "LICENSE", "Podfile", "Podfile.lock", "README.en.md", "README.md",
+                "SECURITY.md", "WebBridgeKit.podspec", "project.yml", "run_tests.sh"
+            ],
             resources: [
-                .process("../Resources/WebBridge.js"),
-                .process("../Resources/PrivacyInfo.xcprivacy")
+                .process("Resources/WebBridge.js"),
+                .process("Resources/PrivacyInfo.xcprivacy"),
+                .process("Sources/Theme/icons.xcassets")
             ]
         )
     ]

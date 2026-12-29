@@ -72,13 +72,23 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
         origin: "https://inventory.example.com"
     )
 
-    private func makeManifest(capabilities: [HTMLAppCapability] = [.bluetooth, .camera]) -> HTMLAppManifest {
+    private func makeManifest() -> HTMLAppManifest {
         HTMLAppManifest(
             appID: "com.example.inventory",
             name: "Inventory",
             startURL: "https://inventory.example.com/index.html",
             allowedOrigins: ["https://inventory.example.com"],
-            capabilities: capabilities,
+            capabilities: [],
+            capabilitiesV2: [
+                HTMLAppActionDeclaration(
+                    action: .sensors, origins: [subject.origin], purposeId: "motion",
+                    purpose: "Measure movement", scope: .always
+                ),
+                HTMLAppActionDeclaration(
+                    action: .clipboard, origins: [subject.origin], purposeId: "clipboard",
+                    purpose: "Paste an item", scope: .always
+                )
+            ],
             routes: ["/"],
             cache: HTMLAppCachePolicy(strategy: .manifest, version: "1", persistent: true)
         )
@@ -101,10 +111,14 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
 
     private func makeRequest(
         id: String = "req-1",
-        capability: HTMLAppCapability = .bluetooth,
+        capability: HTMLAppCapability = .motion,
         scope: HTMLAppPermissionScope = .appSession
     ) -> HTMLAppCapabilityRequest {
-        HTMLAppCapabilityRequest(id: id, capability: capability, reason: "Scan tags", scope: scope)
+        HTMLAppCapabilityRequest(
+            id: id, capability: capability,
+            reason: capability == .motion ? "Measure movement" : "Paste an item",
+            scope: scope, purposeId: capability.rawValue
+        )
     }
 
     /// Runs previously enqueued main-queue blocks so presentation counts are
@@ -118,14 +132,16 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
     func testExistingAlwaysGrantResolvesWithoutPanel() throws {
         let presenter = SpyPresenter()
         let (coordinator, gateway) = try makeCoordinator(presenter: presenter)
-        gateway.permissionLedger.grant(subject: subject, capability: .camera, scope: .always)
+        gateway.permissionLedger.grant(
+            subject: subject, capability: .clipboard, scope: .always, actionIdentity: "clipboard"
+        )
         let granted = expectation(description: "granted without panel")
         let documentURL = URL(string: "https://inventory.example.com/index.html")!
 
         coordinator.authorize(
             subject: subject,
             documentURL: documentURL,
-            request: makeRequest(capability: .camera),
+            request: makeRequest(capability: .clipboard),
             appName: "Inventory"
         ) { result in
             XCTAssertEqual(result.status, .granted)
@@ -168,7 +184,7 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(presenter.presentCallCount, 1)
         XCTAssertEqual(presenter.contexts.first?.appName, "Inventory")
         XCTAssertEqual(presenter.contexts.first?.origin, subject.origin)
-        XCTAssertEqual(presenter.contexts.first?.capability, .bluetooth)
+        XCTAssertEqual(presenter.contexts.first?.capability, .motion)
 
         presenter.resolveActive(.authorized(scope: .always))
         wait(for: [first, second], timeout: 1)
@@ -178,33 +194,33 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
         let presenter = SpyPresenter()
         let (coordinator, _) = try makeCoordinator(presenter: presenter)
         let documentURL = URL(string: "https://inventory.example.com/index.html")!
-        let bluetoothDone = expectation(description: "bluetooth resolves")
-        let cameraDone = expectation(description: "camera resolves")
+        let motionDone = expectation(description: "motion resolves")
+        let clipboardDone = expectation(description: "clipboard resolves")
 
         coordinator.authorize(
             subject: subject,
             documentURL: documentURL,
-            request: makeRequest(id: "bt", capability: .bluetooth),
+            request: makeRequest(id: "motion", capability: .motion),
             appName: "Inventory"
-        ) { _ in bluetoothDone.fulfill() }
+        ) { _ in motionDone.fulfill() }
         coordinator.authorize(
             subject: subject,
             documentURL: documentURL,
-            request: makeRequest(id: "cam", capability: .camera),
+            request: makeRequest(id: "clipboard", capability: .clipboard),
             appName: "Inventory"
-        ) { _ in cameraDone.fulfill() }
+        ) { _ in clipboardDone.fulfill() }
         drainMainQueue()
 
         XCTAssertEqual(presenter.presentCallCount, 1)
 
         presenter.resolveActive(.authorized(scope: .once))
-        wait(for: [bluetoothDone], timeout: 1)
+        wait(for: [motionDone], timeout: 1)
         drainMainQueue()
 
-        // The queued camera panel appears only after the bluetooth one closed.
+        // The queued clipboard panel appears only after the motion one closed.
         XCTAssertEqual(presenter.presentCallCount, 2)
         presenter.resolveActive(.authorized(scope: .appSession))
-        wait(for: [cameraDone], timeout: 1)
+        wait(for: [clipboardDone], timeout: 1)
     }
 
     func testCancellingSubjectDismissesActivePanelAndCompletesDenied() throws {
@@ -260,34 +276,34 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
         let presenter = SpyPresenter()
         let (coordinator, _) = try makeCoordinator(presenter: presenter)
         let documentURL = URL(string: "https://inventory.example.com/index.html")!
-        let bluetoothDenied = expectation(description: "bluetooth cancelled")
-        let cameraDenied = expectation(description: "camera cancelled")
+        let motionDenied = expectation(description: "motion cancelled")
+        let clipboardDenied = expectation(description: "clipboard cancelled")
 
         coordinator.authorize(
             subject: subject,
             documentURL: documentURL,
-            request: makeRequest(id: "bt", capability: .bluetooth),
+            request: makeRequest(id: "motion", capability: .motion),
             appName: "Inventory"
         ) { result in
             XCTAssertEqual(result.failureReason, .userCancelled)
-            bluetoothDenied.fulfill()
+            motionDenied.fulfill()
         }
         coordinator.authorize(
             subject: subject,
             documentURL: documentURL,
-            request: makeRequest(id: "cam", capability: .camera),
+            request: makeRequest(id: "clipboard", capability: .clipboard),
             appName: "Inventory"
         ) { result in
             XCTAssertEqual(result.failureReason, .userCancelled)
-            cameraDenied.fulfill()
+            clipboardDenied.fulfill()
         }
         drainMainQueue()
 
         coordinator.cancelPendingRequests(subject: subject)
 
-        wait(for: [bluetoothDenied, cameraDenied], timeout: 1)
+        wait(for: [motionDenied, clipboardDenied], timeout: 1)
         XCTAssertEqual(presenter.dismissCallCount, 1)
-        // The queued camera panel is never presented.
+        // The queued clipboard panel is never presented.
         XCTAssertEqual(presenter.presentCallCount, 1)
     }
 
@@ -310,7 +326,7 @@ final class HTMLAppPermissionCoordinatorTests: XCTestCase {
         drainMainQueue()
 
         // Deliver the panel outcome twice, as a buggy presenter might.
-        let outcomeDelivery = presenter.activeCompletions[0]
+        let outcomeDelivery = try XCTUnwrap(presenter.activeCompletions.first)
         outcomeDelivery(.authorized(scope: .once))
         wait(for: [first], timeout: 1)
         outcomeDelivery(.authorized(scope: .always))

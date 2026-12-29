@@ -47,13 +47,7 @@ public class ServiceLocator {
     // MARK: - 初始化
 
     private init() {
-        // 使用生产模式以支持测试URL注入
-        // AppDelegate 会在启动时注入测试URL到历史记录
-        #if DEBUG
-        setupProductionServices()  // 使用生产服务以支持测试URL
-        #else
         setupProductionServices()
-        #endif
     }
 
     // MARK: - 服务配置
@@ -185,6 +179,7 @@ public class ServiceLocator {
 
     /// 重置所有服务到生产模式
     public func reset() {
+        clearManagerOverrides()
         setupProductionServices()
     }
 
@@ -192,13 +187,17 @@ public class ServiceLocator {
     public func clearServices() {
         _historyService = nil
         _favoriteService = nil
+        clearManagerOverrides()
+
+        WebBridgeLogger.shared.log(.info, "[CLEAN] ServiceLocator: All services cleared")
+    }
+
+    private func clearManagerOverrides() {
         _pinnedURLManager = nil
         _urlFavoriteManager = nil
         _manifestStore = nil
         _cacheManager = nil
         _messageEngine = nil
-
-        WebBridgeLogger.shared.log(.info, "[CLEAN] ServiceLocator: All services cleared")
     }
 }
 

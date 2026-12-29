@@ -51,6 +51,12 @@ final class HTMLAppRuntimeTests: XCTestCase {
             startURL: "https://inventory.example.com/index.html",
             allowedOrigins: ["https://inventory.example.com"],
             capabilities: [.camera],
+            capabilitiesV2: [
+                HTMLAppActionDeclaration(
+                    action: .sensors, origins: [subject.origin], purposeId: "movement",
+                    purpose: "Measure movement", scope: .always
+                )
+            ],
             routes: ["/"],
             cache: HTMLAppCachePolicy(strategy: .manifest, version: "1", persistent: true),
             signature: signature
@@ -59,10 +65,11 @@ final class HTMLAppRuntimeTests: XCTestCase {
 
     private func makeRequest(scope: HTMLAppPermissionScope = .always) -> HTMLAppCapabilityRequest {
         HTMLAppCapabilityRequest(
-            id: "camera-request-1",
-            capability: .camera,
-            reason: "Scan a barcode",
-            scope: scope
+            id: "motion-request-1",
+            capability: .motion,
+            reason: "Measure movement",
+            scope: scope,
+            purposeId: "movement"
         )
     }
 
@@ -179,7 +186,7 @@ final class HTMLAppRuntimeTests: XCTestCase {
         waitForExpectations(timeout: 1)
 
         // The system layer was only consulted after the panel was accepted.
-        XCTAssertEqual(nativeProvider.promptedCapabilities, [.camera])
+        XCTAssertEqual(nativeProvider.promptedCapabilities, [.motion])
 
         let secondPass = gateway.requestAuthorization(subject: subject, documentURL: documentURL, request: request)
         XCTAssertEqual(secondPass.status, .granted)
@@ -228,7 +235,7 @@ final class HTMLAppRuntimeTests: XCTestCase {
         }
         waitForExpectations(timeout: 1)
 
-        XCTAssertNil(gateway.permissionLedger.grant(for: subject, capability: .camera))
+        XCTAssertNil(gateway.permissionLedger.grant(for: subject, capability: .motion, actionIdentity: "movement"))
     }
 
     func testGatewayRejectsUntrustedOriginAndRevocationRestoresPrompt() throws {
@@ -256,11 +263,23 @@ final class HTMLAppRuntimeTests: XCTestCase {
         ) { _ in consentExpectation.fulfill() }
         waitForExpectations(timeout: 1)
 
-        gateway.revokeAuthorization(subject: subject, capability: .camera)
+        gateway.revokeAuthorization(subject: subject, capability: .motion)
 
         let afterRevoke = gateway.requestAuthorization(subject: subject, documentURL: trustedURL, request: request)
         XCTAssertEqual(afterRevoke.status, .notDetermined)
         XCTAssertEqual(afterRevoke.authorizationLayer, .htmlApp)
+    }
+
+    func testLegacyCameraDoesNotOpenABrandedConsentPanel() throws {
+        let (gateway, provider) = try makeGateway()
+        let document = try XCTUnwrap(URL(string: "https://inventory.example.com/index.html"))
+        let request = HTMLAppCapabilityRequest(
+            id: "camera-legacy", capability: .camera, reason: "Scan a barcode", scope: .always
+        )
+        let result = gateway.requestAuthorization(subject: subject, documentURL: document, request: request)
+        XCTAssertEqual(result.status, .denied)
+        XCTAssertEqual(result.failureReason, .undeclaredCapability)
+        XCTAssertTrue(provider.promptedCapabilities.isEmpty)
     }
 
     func testUnregisteredAppAndUndeclaredCapabilityHaveStableReasons() throws {

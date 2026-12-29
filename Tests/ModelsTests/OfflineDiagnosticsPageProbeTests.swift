@@ -4,11 +4,9 @@ import WebKit
 
 /// Regression coverage for the offline page-readiness probe script.
 ///
-/// The WKUserScript injection channel does not deliver in framework
-/// unit-test bundles without a host application, so the script under test is
-/// evaluated explicitly with evaluateJavaScript against the same DOM
-/// scenarios. The injection and message-handler path is exercised by the
-/// Drel UI suite (OfflineVOTDiagnosticsTests) on a real app host.
+/// The unhosted test bundle installs the production script in the marked
+/// page's load handler. Only the duplicate-install assertion needs a separate
+/// host evaluation. OfflineVOTDiagnosticsTests covers the app's injection path.
 ///
 /// Pinned behaviors:
 /// 1. Media hidden by CSS (display/visibility) must not count as visible
@@ -25,20 +23,38 @@ import WebKit
 /// in the documented timeout/fallback path).
 @MainActor
 final class OfflineDiagnosticsPageProbeTests: XCTestCase {
+    private enum ProbeError: Error {
+        case documentLoadTimedOut
+        case invalidInlineScript
+        case scriptInstallationFailed
+    }
+
     private final class Box {
         var value = false
     }
 
     private final class MessageRecorder: NSObject, WKScriptMessageHandler {
         var pageReadyReports: [[String: Any]] = []
+        var installed: Bool?
+        var appendedCount: Int?
+        var missedBeforeAppend = false
 
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard let body = message.body as? [String: Any],
-                  body["event"] as? String == "pageReady" else { return }
-            pageReadyReports.append(body)
+            guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
+            switch body["event"] as? String {
+            case "fixtureInstalled":
+                installed = body["ok"] as? Bool
+            case "pageReady":
+                pageReadyReports.append(body)
+            case "fixtureAppended":
+                missedBeforeAppend = pageReadyReports.first?["keyElementFound"] as? Bool == false
+                appendedCount = body["count"] as? Int
+            default:
+                break
+            }
         }
     }
 
@@ -53,7 +69,10 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeWebView(pageHTML: String = "<!doctype html><html><body></body></html>") throws -> MessageRecorder {
+    private func makeWebView(
+        pageHTML: String = "<!doctype html><html><body></body></html>",
+        appending fragment: String? = nil
+    ) throws -> MessageRecorder {
         warmUpWebContentIfNeeded()
         let recorder = MessageRecorder()
         let controller = WKUserContentController()
@@ -67,25 +86,61 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
         self.webView = webView
         self.recorder = recorder
 
-        webView.loadHTMLString(pageHTML, baseURL: nil)
-        let readyBox = Box()
-        let documentReady = pumpUntil(seconds: 30) {
-            webView.evaluateJavaScript("document.readyState === 'complete'") { value, _ in
-                readyBox.value = (value as? Bool) == true
-            }
-            return readyBox.value
+        var script = WebViewController.offlineDiagnosticsScript
+        if let fragment {
+            // Queue the mutation after the probe's first evaluation, on the same
+            // event loop. A second host IPC could arrive outside the watch window.
+            let literal = try XCTUnwrap(String(data: JSONEncoder().encode(fragment), encoding: .utf8))
+            script += """
+            ;(() => {
+              setTimeout(() => {
+                const wrapper = document.createElement('div');
+                wrapper.innerHTML = \(literal);
+                document.body.appendChild(wrapper);
+                window.webkit.messageHandlers.DrelOfflineDiagnostics.postMessage({
+                  event: 'fixtureAppended', count: wrapper.childElementCount
+                });
+              }, 0);
+              return true;
+            })()
+            """
         }
-        XCTAssertTrue(documentReady, "Document should finish loading")
-
-        var scriptError: Error?
-        let installed = expectation(description: "installed")
-        webView.evaluateJavaScript(WebViewController.offlineDiagnosticsScript) { _, error in
-            scriptError = error
-            installed.fulfill()
-        }
-        wait(for: [installed], timeout: 5)
-        XCTAssertNil(scriptError, "probe script failed to evaluate")
+        // Install the probe once, in the document that will be inspected. A
+        // readyState poll followed by a second IPC can stall after navigation.
+        guard !script.lowercased().contains("</script") else { throw ProbeError.invalidInlineScript }
+        let start = """
+        <html data-probe-fixture><head><script>
+        window.addEventListener('load', () => {
+          if (document.readyState !== 'complete' || !document.documentElement.hasAttribute('data-probe-fixture')) return;
+          const channel = window.webkit.messageHandlers.DrelOfflineDiagnostics;
+          try {
+            \(script)
+            ;channel.postMessage({event: 'fixtureInstalled', ok: true});
+          } catch (_) {
+            channel.postMessage({event: 'fixtureInstalled', ok: false});
+          }
+        }, {once: true});
+        </script></head>
+        """
+        webView.loadHTMLString(pageHTML.replacingOccurrences(of: "<html>", with: start), baseURL: nil)
+        guard pumpUntil(seconds: 30, satisfied: { recorder.installed != nil }) else { throw ProbeError.documentLoadTimedOut }
+        guard recorder.installed == true else { throw ProbeError.scriptInstallationFailed }
         return recorder
+    }
+
+    private func evaluate(_ script: String, in view: WKWebView) throws -> Any? {
+        // The completion can arrive after a timeout. Keep every XCTest
+        // assertion in the owning test, never in a delayed WebKit callback.
+        var outcome: Result<Any?, Error>?
+        view.evaluateJavaScript(script) { value, error in
+            if let error {
+                outcome = .failure(error)
+            } else {
+                outcome = .success(value)
+            }
+        }
+        _ = pumpUntil(seconds: 10) { outcome != nil }
+        return try XCTUnwrap(outcome, "WebKit did not complete script evaluation").get()
     }
 
     /// The first WKWebView in an unhosted unit-test process has a slow,
@@ -121,29 +176,19 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
         return satisfied()
     }
 
-    private func appendContent(_ fragment: String) throws {
-        let appended = expectation(description: "appended")
-        webView?.evaluateJavaScript(
-            "(() => { const wrapper = document.createElement('div'); wrapper.innerHTML = \""
-                + fragment + "\"; document.body.appendChild(wrapper); return 'ok'; })()"
-        ) { _, error in
-            XCTAssertNil(error, "append failed")
-            appended.fulfill()
-        }
-        wait(for: [appended], timeout: 5)
+    private func verifyAppend(_ recorder: MessageRecorder, count: Int) throws {
+        _ = pumpUntil(seconds: 10) { recorder.appendedCount != nil }
+        let appendedCount = try XCTUnwrap(recorder.appendedCount, "WebKit did not confirm the DOM mutation")
+        XCTAssertTrue(recorder.missedBeforeAppend, "Empty page should report a miss before the DOM changes")
+        XCTAssertEqual(appendedCount, count)
     }
 
     func testCSSHiddenMediaDoesNotCountAsVisibleContent() throws {
-        let recorder = try makeWebView()
-        let initialMiss = pumpUntil(seconds: 10) {
-            recorder.pageReadyReports.contains { ($0["keyElementFound"] as? Bool) == false }
-        }
-        XCTAssertTrue(initialMiss, "Empty page should report an initial miss")
-
-        try appendContent(
-            "<canvas style='display:none' width='300' height='150'></canvas>"
+        let recorder = try makeWebView(
+            appending: "<canvas style='display:none' width='300' height='150'></canvas>"
                 + "<svg style='visibility:hidden' width='120' height='120'></svg>"
         )
+        try verifyAppend(recorder, count: 2)
         let falseSuccess = pumpUntil(seconds: 2.5) {
             recorder.pageReadyReports.contains { ($0["keyElementFound"] as? Bool) == true }
         }
@@ -154,13 +199,8 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
     }
 
     func testLateRenderedContentIsDetectedByBoundedWatch() throws {
-        let recorder = try makeWebView()
-        let initialMiss = pumpUntil(seconds: 10) {
-            recorder.pageReadyReports.contains { ($0["keyElementFound"] as? Bool) == false }
-        }
-        XCTAssertTrue(initialMiss, "Empty page should report an initial miss")
-
-        try appendContent("<h1>已加载</h1>")
+        let recorder = try makeWebView(appending: "<h1>已加载</h1>")
+        try verifyAppend(recorder, count: 1)
         let detected = pumpUntil(seconds: 4) {
             recorder.pageReadyReports.contains { ($0["keyElementFound"] as? Bool) == true }
         }
@@ -191,14 +231,10 @@ final class OfflineDiagnosticsPageProbeTests: XCTestCase {
             recorder.pageReadyReports.count >= 1
         }
         let reportsAfterFirstInstall = recorder.pageReadyReports.count
-        var secondRunValue = "pending"
-        let secondRun = expectation(description: "second run")
-        webView?.evaluateJavaScript(WebViewController.offlineDiagnosticsScript) { value, _ in
-            secondRunValue = String(describing: value)
-            secondRun.fulfill()
-        }
-        wait(for: [secondRun], timeout: 5)
-        XCTAssertEqual(secondRunValue, "nil", "Guarded second install must return undefined")
+        XCTAssertGreaterThan(reportsAfterFirstInstall, 0, "First installation must emit a report")
+        let view = try XCTUnwrap(webView)
+        let secondRunValue = try evaluate(WebViewController.offlineDiagnosticsScript, in: view)
+        XCTAssertNil(secondRunValue, "Guarded second install must return undefined")
         XCTAssertEqual(
             recorder.pageReadyReports.count,
             reportsAfterFirstInstall,

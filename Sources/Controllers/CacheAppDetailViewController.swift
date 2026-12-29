@@ -303,8 +303,8 @@ public class CacheAppDetailViewController: UIViewController {
 
         startURLLabel.text = infoText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        displayModeLabel.text = manifest.displayMode != nil ? "显示模式: \(manifest.displayMode!)" : "显示模式: -"
-        themeColorLabel.text = manifest.themeColor != nil ? "主题色: \(manifest.themeColor!)" : "主题色: -"
+        displayModeLabel.text = "显示模式: \(manifest.displayMode ?? "-")"
+        themeColorLabel.text = "主题色: \(manifest.themeColor ?? "-")"
     }
 
     private var previewStartURL: URL? {

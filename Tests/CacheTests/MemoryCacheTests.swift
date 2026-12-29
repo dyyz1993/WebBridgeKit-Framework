@@ -68,6 +68,24 @@ final class MemoryCacheTests: XCTestCase {
         XCTAssertNotNil(value)
     }
     
+    func testNonpositiveCapacityNeverEvictsFromAnEmptyCache() async {
+        let policies: [CacheEvictionPolicy] = [
+            .leastRecentlyUsed, .leastFrequentlyUsed, .firstInFirstOut, .sizeBased(maxBytes: 1)
+        ]
+        for policy in policies {
+            for capacity in [0, -1] {
+                let configuration = CacheConfiguration(evictionPolicy: policy, maxSize: capacity)
+                let cache = MemoryCache<String, String>(configuration: configuration)
+                await cache.set("value", for: "key", expiration: nil)
+                let value = await cache.get(for: "key")
+                let statistics = await cache.getStatistics()
+                XCTAssertNil(value)
+                XCTAssertEqual(statistics.totalEntries, 0)
+                XCTAssertEqual(statistics.cacheMisses, 1)
+            }
+        }
+    }
+
     func testLRUEviction() async throws {
         let config = CacheConfiguration(
             expirationPolicy: .never,

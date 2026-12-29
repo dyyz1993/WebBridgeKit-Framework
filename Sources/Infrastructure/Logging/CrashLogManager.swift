@@ -47,7 +47,8 @@ public class CrashLogManager {
     private var savedPreviousSignalHandlers: [Int32: (@convention(c) (Int32) -> Void)] = [:]
 
     private init() {
-        let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
         crashDirectory = docs.appendingPathComponent("crash_logs", isDirectory: true)
     }
 
