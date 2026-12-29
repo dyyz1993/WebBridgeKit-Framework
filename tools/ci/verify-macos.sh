@@ -31,7 +31,11 @@ run_xcode() {
     shift
     local bundle="$out/$name.xcresult" log="$out/$name.log" status=0
     echo "::group::$name"
-    xcodebuild -quiet "$@" -workspace "$workspace" -sdk iphonesimulator \
+    local -a command=(xcodebuild)
+    if [[ "$name" == HandlerTests-Part1 ]]; then
+        command=(python3 "$(dirname "${BASH_SOURCE[0]}")/with-cache-fixture.py" xcodebuild)
+    fi
+    "${command[@]}" -quiet "$@" -workspace "$workspace" -sdk iphonesimulator \
         -derivedDataPath "$PWD/build/DerivedData" -resultBundlePath "$bundle" \
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$log" 2>&1 || status=$?
     echo "::endgroup::"
