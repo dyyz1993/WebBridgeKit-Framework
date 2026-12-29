@@ -55,7 +55,7 @@ public class WebPageHistory: Object {
     /// 获取缓存目录
     var cacheDirectory: URL? {
         guard isCached else { return nil }
-        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return cacheBase.appendingPathComponent("WebPageCache").appendingPathComponent(id)
     }
 }

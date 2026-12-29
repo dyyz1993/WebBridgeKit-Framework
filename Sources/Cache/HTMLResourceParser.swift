@@ -351,7 +351,7 @@ public class HTMLResourceParser {
     // MARK: - Helper
 
     private func extractRel(from html: String, match: NSTextCheckingResult) -> String? {
-        let fullRange = Range(match.range, in: html)!
+        guard let fullRange = Range(match.range, in: html) else { return nil }
         let fullText = String(html[fullRange])
 
         let relPattern = #"rel=(["'])([^"']+)\1"#
