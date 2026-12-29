@@ -18,7 +18,6 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
     /// 只能由消费方监听本通知自行维护。
     public static let didLoadDocumentNotification = Notification.Name("ManifestSchemeHandlerDidLoadDocument")
 
-
     // MARK: - Properties
 
     private var activeTasks: [String: WKURLSchemeTask] = [:]
@@ -69,20 +68,11 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
             switch result {
             case .success(let resource):
-                NSLog("   [OK] Delivered: %@", relativePath)
-                self.deliverResource(resource, to: urlSchemeTask, originalURL: url)
+                let delivered = self.deliverResource(resource, to: urlSchemeTask, originalURL: url)
                 self.removeTask(forID: taskID)
-                if relativePath.hasSuffix(".html") || relativePath.hasSuffix(".htm") {
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(
-                            name: ManifestURLSchemeHandler.didLoadDocumentNotification,
-                            object: nil,
-                            userInfo: ["relativePath": relativePath]
-                        )
-                    }
-                }
+                guard delivered else { return }
+                self.notifyDocumentIfNeeded(relativePath)
 
-                // 发送通知用于 UI 更新
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(
                         name: ManifestCacheManager.cacheHitNotification,
@@ -106,15 +96,8 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
                     self.fetchRemoteResource(at: remote) { data, mimeType in
                         if let data = data {
                             let resource = ResourceData(relativePath: relativePath, data: data, mimeType: mimeType)
-                            self.deliverResource(resource, to: urlSchemeTask, originalURL: url)
-                            if relativePath.hasSuffix(".html") || relativePath.hasSuffix(".htm") {
-                                DispatchQueue.main.async {
-                                    NotificationCenter.default.post(
-                                        name: ManifestURLSchemeHandler.didLoadDocumentNotification,
-                                        object: nil,
-                                        userInfo: ["relativePath": relativePath]
-                                    )
-                                }
+                            if self.deliverResource(resource, to: urlSchemeTask, originalURL: url) {
+                                self.notifyDocumentIfNeeded(relativePath)
                             }
                         } else {
                             let isPageRequest = relativePath.isEmpty || relativePath.hasSuffix(".html") || relativePath.hasSuffix(".htm")
@@ -170,7 +153,11 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
         let relativePath = extractRelativePathFromPersistentURL(url, cacheID: cacheID)
 
         // 从缓存目录读取资源
-        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let cacheDir = base
             .appendingPathComponent("WebBridgeKit/PersistentCache")
             .appendingPathComponent(cacheID)
         let resourcePath = cacheDir.appendingPathComponent(relativePath)
@@ -199,12 +186,12 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 "Content-Length": String(data.count)
             ]
 
-            let response = HTTPURLResponse(
-                url: url,
-                statusCode: 200,
-                httpVersion: "HTTP/1.1",
-                headerFields: headers
-            )!
+            guard let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers
+            ) else {
+                urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+                return
+            }
 
             urlSchemeTask.didReceive(response)
             urlSchemeTask.didReceive(data)
@@ -310,19 +297,19 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
     // MARK: - Resource Delivery
 
-    private func deliverResource(_ resource: ResourceData, to urlSchemeTask: WKURLSchemeTask, originalURL: URL) {
-        let response = HTTPURLResponse(
-            url: originalURL,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
+    private func deliverResource(_ resource: ResourceData, to urlSchemeTask: WKURLSchemeTask, originalURL: URL) -> Bool {
+        guard let response = HTTPURLResponse(
+            url: originalURL, statusCode: 200, httpVersion: "HTTP/1.1",
             headerFields: [
                 "Content-Type": resource.mimeType,
                 "Access-Control-Allow-Origin": "*",
                 "Cache-Control": "no-cache"
             ]
-        )
-
-        urlSchemeTask.didReceive(response!)
+        ) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return false
+        }
+        urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(resource.data)
         urlSchemeTask.didFinish()
 
@@ -334,6 +321,16 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
             object: nil,
             userInfo: ["path": resource.relativePath]
         )
+        return true
+    }
+
+    private func notifyDocumentIfNeeded(_ relativePath: String) {
+        guard relativePath.hasSuffix(".html") || relativePath.hasSuffix(".htm") else { return }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: Self.didLoadDocumentNotification, object: nil, userInfo: ["relativePath": relativePath]
+            )
+        }
     }
 
     // MARK: - Task Management
@@ -359,17 +356,17 @@ public class ManifestURLSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        let response = HTTPURLResponse(
-            url: url,
-            statusCode: 404, // 使用 404 表示资源缺失
-            httpVersion: "HTTP/1.1",
+        guard let response = HTTPURLResponse(
+            url: url, statusCode: 404, httpVersion: "HTTP/1.1",
             headerFields: [
                 "Content-Type": "text/html",
                 "Cache-Control": "no-cache",
                 "Access-Control-Allow-Origin": "*"
             ]
-        )!
-
+        ) else {
+            urlSchemeTask.didFailWithError(error)
+            return
+        }
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()

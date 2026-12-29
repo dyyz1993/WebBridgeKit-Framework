@@ -6,7 +6,8 @@ extension AdvancedHandlerTests {
     // MARK: - WebSpeechSynthesisHandler
 
     func testSpeechSynthesisHandler_Speak() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "speechSynthesis speak")
 
         handler.handle(body: ["params": ["action": "speak", "text": "hello", "lang": "en-US", "rate": 0.5]]) { result in
@@ -20,6 +21,7 @@ extension AdvancedHandlerTests {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("hello", "en-US", 0.5)])
     }
 
     func testSpeechSynthesisHandler_Stop() {

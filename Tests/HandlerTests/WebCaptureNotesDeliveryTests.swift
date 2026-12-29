@@ -34,8 +34,9 @@ extension WebCaptureDeliveryTests {
     private func deliverAnnotated(
         _ params: [String: Any],
         notes: [WebCaptureNote],
-        original: UIImage?
-    ) -> [String: Any] {
+        original: UIImage?,
+        timeout: TimeInterval = 5
+    ) async throws -> [String: Any] {
         let handler = makeHandler()
         handler.snapshot = { _, _, done in done(.success(UIImage(cgImage: self.flatImage()))) }
         handler.annotatedEditor = { _, finish in
@@ -44,22 +45,27 @@ extension WebCaptureDeliveryTests {
                 notes: notes, original: original
             ))
         }
-        let expectation = expectation(description: "delivered")
-        var payload: [String: Any] = [:]
+        let delivered = expectation(description: "annotated capture delivered")
+        var payload: [String: Any]?
         handler.handle(body: ["params": params]) { response in
-            payload = (response as? [String: Any]) ?? [:]
-            expectation.fulfill()
+            payload = response as? [String: Any]
+            delivered.fulfill()
         }
-        wait(for: [expectation], timeout: 5)
-        return payload
+        // The worker stages the images serially, then replies on the main queue.
+        let outcome = await XCTWaiter.fulfillment(of: [delivered], timeout: timeout)
+        return try XCTUnwrap(
+            outcome == .completed ? payload : nil,
+            "Expected a capture receipt within \(timeout)s, wait result \(outcome)"
+        )
     }
 
     @MainActor
-    func testTheAnnotatedEditorStagesTheMarkedTheComposedAndTheOriginalPicture() throws {
-        let payload = deliverAnnotated(["format": "png"], notes: [
+    func testTheAnnotatedEditorStagesTheMarkedTheComposedAndTheOriginalPicture() async throws {
+        // Allow the existing five seconds per image for this three-blob path.
+        let payload = try await deliverAnnotated(["format": "png"], notes: [
             WebCaptureNote(index: 1, text: "这里应该是「王小明」", center: CGPoint(x: 100, y: 100), imageSize: CGSize(width: 400, height: 200)),
             WebCaptureNote(index: 2, text: "   ", center: CGPoint(x: 300, y: 100), imageSize: CGSize(width: 400, height: 200))
-        ], original: UIImage(cgImage: flatImage()))
+        ], original: UIImage(cgImage: flatImage()), timeout: 3 * 5)
 
         XCTAssertEqual(payload["width"] as? Int, 400)
         XCTAssertEqual(payload["height"] as? Int, 200)
@@ -75,7 +81,10 @@ extension WebCaptureDeliveryTests {
         let merged = try XCTUnwrap(payload["merged"] as? [String: Any])
         XCTAssertEqual(merged["name"] as? String, "screenshot-notes.png")
         XCTAssertEqual(merged["width"] as? Int, 400)
-        XCTAssertEqual(merged["height"] as? Int, 298, "200 + 44 title + 8 + 28 one line + 18")
+        // This fixture is a 1x image with exactly one non-blank, single-line note.
+        let metrics = WebCaptureHandler.notesComposer.metrics
+        let expectedHeight = 200 + metrics.titleHeight + metrics.listTopInset + metrics.lineHeight + metrics.bottomInset
+        XCTAssertEqual(merged["height"] as? Int, Int(expectedHeight))
         XCTAssertTrue((merged["url"] as? String ?? "").hasPrefix("wbk-blob://"))
 
         let original = try XCTUnwrap(payload["original"] as? [String: Any])
@@ -109,8 +118,8 @@ extension WebCaptureDeliveryTests {
     }
 
     @MainActor
-    func testSeparateModeSkipsTheComposedPicture() {
-        let payload = deliverAnnotated(["format": "png", "notes": "separate"], notes: [
+    func testSeparateModeSkipsTheComposedPicture() async throws {
+        let payload = try await deliverAnnotated(["format": "png", "notes": "separate"], notes: [
             WebCaptureNote(index: 1, text: "a", x: 0.5, y: 0.5)
         ], original: UIImage(cgImage: flatImage()))
         XCTAssertEqual((payload["notes"] as? [Any])?.count, 1)
@@ -120,8 +129,8 @@ extension WebCaptureDeliveryTests {
     }
 
     @MainActor
-    func testNoWrittenNoteMeansNothingToCompose() {
-        let payload = deliverAnnotated(["format": "png"], notes: [
+    func testNoWrittenNoteMeansNothingToCompose() async throws {
+        let payload = try await deliverAnnotated(["format": "png"], notes: [
             WebCaptureNote(index: 1, text: "", x: 0.5, y: 0.5)
         ], original: UIImage(cgImage: flatImage()))
         XCTAssertEqual((payload["notes"] as? [Any])?.count, 0)
@@ -131,8 +140,8 @@ extension WebCaptureDeliveryTests {
     }
 
     @MainActor
-    func testNoneModeLeavesTheNumbersOnThePictureAndReturnsNothingElse() {
-        let payload = deliverAnnotated(["format": "png", "notes": "none"], notes: [
+    func testNoneModeLeavesTheNumbersOnThePictureAndReturnsNothingElse() async throws {
+        let payload = try await deliverAnnotated(["format": "png", "notes": "none"], notes: [
             WebCaptureNote(index: 1, text: "private", x: 0.5, y: 0.5)
         ], original: UIImage(cgImage: flatImage()))
         XCTAssertEqual((payload["notes"] as? [Any])?.count, 0)

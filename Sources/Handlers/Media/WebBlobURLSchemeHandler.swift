@@ -76,7 +76,7 @@ enum WebBlobResponseBuilder {
         return token
     }
 
-    static func response(url: URL, blob: WebBlobFile, range: WebBlobRange?) -> HTTPURLResponse {
+    static func response(url: URL, blob: WebBlobFile, range: WebBlobRange?) -> HTTPURLResponse? {
         let partial = range.map { $0.lower != 0 || $0.upper != max(0, blob.size - 1) } ?? false
         var headers: [String: String] = [
             "Content-Type": blob.mimeType,
@@ -92,7 +92,7 @@ enum WebBlobResponseBuilder {
         headers["Content-Length"] = String(served.length)
         return HTTPURLResponse(
             url: url, statusCode: partial ? 206 : 200, httpVersion: "HTTP/1.1", headerFields: headers
-        ) ?? HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)!
+        ) ?? HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)
     }
 }
 
@@ -135,7 +135,11 @@ public final class WebBlobURLSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
         let range = WebBlobRange(request: urlSchemeTask.request, fileSize: blob.size)
-        urlSchemeTask.didReceive(WebBlobResponseBuilder.response(url: url, blob: blob, range: range))
+        guard let response = WebBlobResponseBuilder.response(url: url, blob: blob, range: range) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return
+        }
+        urlSchemeTask.didReceive(response)
         stream(urlSchemeTask, from: blob.url, range: range ?? WebBlobRange(full: blob.size))
     }
 

@@ -111,19 +111,19 @@ public actor MemoryCache<Key: Hashable & Sendable, Value: Codable & Sendable>: C
     }
 
     private func evictIfNeeded() async {
-        while storage.count > configuration.maxSize {
-            let keyToEvict = evictKey()
+        while storage.count > configuration.maxSize, let keyToEvict = evictKey() {
             await remove(for: keyToEvict)
             statistics.recordEviction()
         }
     }
 
-    private func evictKey() -> Key {
+    private func evictKey() -> Key? {
+        guard let oldest = accessOrder.first else { return nil }
         switch configuration.evictionPolicy {
-        case .leastRecentlyUsed:
-            return accessOrder.first!
+        case .leastRecentlyUsed, .firstInFirstOut, .sizeBased:
+            return oldest
         case .leastFrequentlyUsed:
-            var minKey = accessOrder.first!
+            var minKey = oldest
             var minFreq = Int.max
             for key in accessOrder {
                 if let freq = accessFrequency[key], freq < minFreq {
@@ -132,10 +132,6 @@ public actor MemoryCache<Key: Hashable & Sendable, Value: Codable & Sendable>: C
                 }
             }
             return minKey
-        case .firstInFirstOut:
-            return accessOrder.first!
-        case .sizeBased:
-            return accessOrder.first!
         }
     }
 

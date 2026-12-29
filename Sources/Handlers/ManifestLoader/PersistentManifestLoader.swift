@@ -231,6 +231,7 @@ public class PersistentManifestLoader: NSObject {
         NSLog("[SYNC] [PersistentManifestLoader] 开始加载持久化页面")
         NSLog("   URL: %@", url.absoluteString)
         NSLog("   forceRefresh: %@", forceRefresh ? "true" : "false")
+        let cacheWriter = CacheWriter()
         updateState(.fetchingManifest)
 
         // 1. 下载 manifest.json
@@ -286,36 +287,7 @@ public class PersistentManifestLoader: NSObject {
             NSLog("[RECYCLE] [PersistentManifestLoader] 发现完整缓存，跳过下载")
 
             do {
-                var finalManifest: Manifest
-                if let existing = ManifestStore.shared.getManifest(for: cacheID) {
-                    finalManifest = Manifest(
-                        resources: manifest.resources,
-                        version: manifest.version,
-                        lastUpdated: Date(),
-                        appid: manifest.appid,
-                        name: manifest.name,
-                        icon: manifest.icon,
-                        isPinned: existing.isPinned,
-                        isFavorite: existing.isFavorite,
-                        lastAccessed: Date(),
-                        accessCount: (existing.accessCount ?? 0) + 1
-                    )
-                } else {
-                    finalManifest = Manifest(
-                        resources: manifest.resources,
-                        version: manifest.version,
-                        lastUpdated: Date(),
-                        appid: manifest.appid,
-                        name: manifest.name,
-                        icon: manifest.icon,
-                        isPinned: false,
-                        isFavorite: false,
-                        lastAccessed: Date(),
-                        accessCount: 1
-                    )
-                }
-                ManifestStore.shared.saveManifest(finalManifest, for: cacheID)
-                ManifestStore.shared.saveHTML(html, for: cacheID)
+                cacheWriter.record(manifest, html: html, cacheID: cacheID)
 
                 await registerManifest(manifest, for: cacheID, in: webView)
                 try await loadHTML(html, cacheID: cacheID, in: webView)
@@ -418,36 +390,7 @@ public class PersistentManifestLoader: NSObject {
             diagnose("saveURLMapping 完成, url: \(url.absoluteString) → cacheID: \(cacheID)")
 
             // 12. 注册到 ManifestStore（用于首页展示）
-            var finalManifest: Manifest
-            if let existing = ManifestStore.shared.getManifest(for: cacheID) {
-                finalManifest = Manifest(
-                    resources: manifest.resources,
-                    version: manifest.version,
-                    lastUpdated: Date(),
-                    appid: manifest.appid,
-                    name: manifest.name,
-                    icon: manifest.icon,
-                    isPinned: existing.isPinned,
-                    isFavorite: existing.isFavorite,
-                    lastAccessed: Date(),
-                    accessCount: (existing.accessCount ?? 0) + 1
-                )
-            } else {
-                finalManifest = Manifest(
-                    resources: manifest.resources,
-                    version: manifest.version,
-                    lastUpdated: Date(),
-                    appid: manifest.appid,
-                    name: manifest.name,
-                    icon: manifest.icon,
-                    isPinned: false,
-                    isFavorite: false,
-                    lastAccessed: Date(),
-                    accessCount: 1
-                )
-            }
-            ManifestStore.shared.saveManifest(finalManifest, for: cacheID)
-            ManifestStore.shared.saveHTML(html, for: cacheID)
+            cacheWriter.record(manifest, html: html, cacheID: cacheID)
 
             // 13. 注册到 URL Scheme Handler
             await registerManifest(manifest, for: cacheID, in: webView)

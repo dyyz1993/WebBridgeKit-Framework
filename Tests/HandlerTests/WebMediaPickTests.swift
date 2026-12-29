@@ -117,8 +117,8 @@ final class WebBlobURLSchemeHandlerTests: XCTestCase {
         XCTAssertFalse(WebBlobResponseBuilder.isNavigation(URLRequest(url: url)))
     }
 
-    func testFullResponseCarriesStreamingHeaders() {
-        let response = WebBlobResponseBuilder.response(url: url, blob: blob(size: 3000), range: nil)
+    func testFullResponseCarriesStreamingHeaders() throws {
+        let response = try XCTUnwrap(WebBlobResponseBuilder.response(url: url, blob: blob(size: 3000), range: nil))
         XCTAssertEqual(response.statusCode, 200)
         XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Length"), "3000")
         XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), "image/jpeg")
@@ -128,13 +128,13 @@ final class WebBlobURLSchemeHandlerTests: XCTestCase {
         XCTAssertNil(response.value(forHTTPHeaderField: "Content-Range"))
     }
 
-    func testRangeRequestsProduce206WithContentRange() {
+    func testRangeRequestsProduce206WithContentRange() throws {
         var request = URLRequest(url: url)
         request.setValue("bytes=1000-1999", forHTTPHeaderField: "Range")
         let range = WebBlobRange(request: request, fileSize: 3000)
         XCTAssertEqual(range?.lower, 1000)
         XCTAssertEqual(range?.upper, 1999)
-        let response = WebBlobResponseBuilder.response(url: url, blob: blob(size: 3000), range: range)
+        let response = try XCTUnwrap(WebBlobResponseBuilder.response(url: url, blob: blob(size: 3000), range: range))
         XCTAssertEqual(response.statusCode, 206)
         XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Range"), "bytes 1000-1999/3000")
         XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Length"), "1000")

@@ -122,8 +122,6 @@ public class URLRuleMatcher {
             // 找出所有匹配的规则
             let matchingRules = rules.filter { $0.matches(url: url) }
 
-            guard !matchingRules.isEmpty else { return nil }
-
             // 按优先级排序
             let sorted = matchingRules.sorted { rule1, rule2 in
                 if rule1.priority != rule2.priority {
@@ -132,7 +130,7 @@ public class URLRuleMatcher {
                 return rule1.matchType > rule2.matchType
             }
 
-            let best = sorted.first!
+            guard let best = sorted.first else { return nil }
             return MatchResult(
                 ruleId: best.id,
                 matchType: best.matchType,

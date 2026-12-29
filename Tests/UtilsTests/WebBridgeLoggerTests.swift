@@ -41,10 +41,10 @@ final class WebBridgeLoggerTests: XCTestCase {
     }
 
     func testLogLevelEmojis() {
-        XCTAssertEqual(WebBridgeLogger.LogLevel.debug.emoji, "🔍")
-        XCTAssertEqual(WebBridgeLogger.LogLevel.info.emoji, "ℹ️")
-        XCTAssertEqual(WebBridgeLogger.LogLevel.warning.emoji, "⚠️")
-        XCTAssertEqual(WebBridgeLogger.LogLevel.error.emoji, "❌")
+        XCTAssertEqual(WebBridgeLogger.LogLevel.debug.emoji, "[SEARCH]")
+        XCTAssertEqual(WebBridgeLogger.LogLevel.info.emoji, "[INFO]")
+        XCTAssertEqual(WebBridgeLogger.LogLevel.warning.emoji, "[WARN]")
+        XCTAssertEqual(WebBridgeLogger.LogLevel.error.emoji, "[FAIL]")
     }
 
     func testLogLevelPrefixes() {

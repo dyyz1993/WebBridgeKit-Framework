@@ -6,10 +6,11 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
     // MARK: - Speak Action
 
     func testSpeechSynthesisHandler_Speak_ReturnsSpeaking() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "tts speak")
 
-        handler.handle(body: ["params": ["action": "speak", "text": "hello", "lang": "en-US", "rate": 0.5]]) { result in
+        handler.handle(body: ["params": ["action": "speak", "text": "hello", "lang": "en-US", "rate": Float(0.65)]]) { result in
             let dict = assertSuccess(result)
             guard let data = dict["data"] as? [String: Any] else {
                 XCTFail("Missing data")
@@ -20,10 +21,12 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("hello", "en-US", 0.65)])
     }
 
     func testSpeechSynthesisHandler_Speak_EmptyText_ReturnsSpeaking() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "tts speak empty")
 
         handler.handle(body: ["params": ["action": "speak"]]) { result in
@@ -37,10 +40,12 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("", "zh-CN", 0.5)])
     }
 
     func testSpeechSynthesisHandler_Speak_DefaultLang() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "tts default lang")
 
         handler.handle(body: ["params": ["action": "speak", "text": "test"]]) { result in
@@ -54,12 +59,30 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("test", "zh-CN", 0.5)])
+    }
+
+    func testSpeakInterruptsPreviousUtteranceBeforePlayingNext() {
+        let playback = RecordingSpeechPlayback()
+        playback.play(text: "first", language: "en-US", rate: 0.5)
+        let handler = WebSpeechSynthesisHandler(playback: playback)
+        let answered = expectation(description: "replacement speech")
+
+        handler.handle(body: ["action": "speak", "text": "next"]) { result in
+            let dict = assertSuccess(result)
+            XCTAssertEqual((dict["data"] as? [String: Any])?["status"] as? String, "speaking")
+            answered.fulfill()
+        }
+
+        wait(for: [answered], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("first", "en-US", 0.5), .stop, .play("next", "zh-CN", 0.5)])
     }
 
     // MARK: - Stop Action
 
     func testSpeechSynthesisHandler_Stop_ReturnsStopped() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "tts stop")
 
         handler.handle(body: ["params": ["action": "stop"]]) { result in
@@ -73,10 +96,12 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.stop])
     }
 
     func testSpeechSynthesisHandler_StopWithoutSpeak_ReturnsStopped() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let expectation = XCTestExpectation(description: "tts stop without speak")
 
         handler.handle(body: ["params": ["action": "stop"]]) { result in
@@ -90,6 +115,7 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [expectation], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.stop])
     }
 
     // MARK: - Unsupported Actions
@@ -130,7 +156,8 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
     // MARK: - Speak Then Stop
 
     func testSpeechSynthesisHandler_SpeakThenStop() {
-        let handler = WebSpeechSynthesisHandler()
+        let playback = RecordingSpeechPlayback()
+        let handler = WebSpeechSynthesisHandler(playback: playback)
         let speakExp = XCTestExpectation(description: "tts speak then stop")
         let stopExp = XCTestExpectation(description: "tts stop after speak")
 
@@ -149,5 +176,6 @@ final class WebSpeechSynthesisHandlerTests: XCTestCase {
         }
 
         wait(for: [stopExp], timeout: 2.0)
+        XCTAssertEqual(playback.events, [.play("test", "zh-CN", 0.5), .stop])
     }
 }

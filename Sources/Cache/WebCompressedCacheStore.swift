@@ -70,7 +70,7 @@ public class WebCompressedCacheStore {
         self.queue = DispatchQueue(label: "com.webbridgekit.cache", qos: .utility)
 
         // 设置缓存目录
-        let cachesURL = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cachesURL = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fileManager.temporaryDirectory
         self.cacheDirectory = cachesURL.appendingPathComponent("WebCompressedCache")
 
         // 创建缓存目录

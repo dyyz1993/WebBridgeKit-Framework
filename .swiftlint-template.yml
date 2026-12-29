@@ -2,3 +2,9 @@ parent_config: .swiftlint.yml
 
 included:
   - AppTemplate/Sources
+
+# Parent and child include lists are combined. Keep the starter gate local
+# to AppTemplate while preserving the shared SwiftLint rules.
+excluded:
+  - Sources
+  - SuperApp/Sources
