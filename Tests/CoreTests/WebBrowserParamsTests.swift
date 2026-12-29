@@ -8,19 +8,16 @@ import WebKit
 @testable import WebBridgeKit
 
 final class WebBrowserParamsTests: XCTestCase {
-    /// The first file load of a fresh WKWebView in a test process never
-    /// delivers didFinish (WebKit's read grant is cold); the second one does.
-    /// Warm the process up once so the probe tests below always load.
+    /// Only the offline-package test needs WebKit's file read grant.
+    /// Warm it up in that test so it also works when run in isolation.
     @MainActor
     private func warmUpFileLoading() {
-        struct Once { static var done = false }
-        guard !Once.done else { return }
-        Once.done = true
         let configuration = WKWebViewConfiguration()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), configuration: configuration)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("wbk-file-warm-up-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         for attempt in 0..<3 {
             let finished = expectation(description: "warm-up \(attempt)")
             let probe = DrelRuntimeNavigationProbe { finished.fulfill() }
@@ -36,7 +33,6 @@ final class WebBrowserParamsTests: XCTestCase {
 
     @MainActor
     func testDefaultStartupAppSuppressesDelayedSessionRestore() {
-        warmUpFileLoading()
         XCTAssertFalse(DrelStartupNavigationPolicy.shouldRestoreRecentSession(
             isUITesting: false,
             explicitlyEnablesUITestRestore: false,
@@ -155,17 +151,14 @@ final class WebBrowserParamsTests: XCTestCase {
 
     // MARK: - Immersive bottom-bar lifting (real WKWebView)
 
-    /// Loads a page through a real WKWebView with the immersive presentation
-    /// script and returns the document's own JSON report. One webview per
-    /// page: file loads only settle when the webview is fresh, and the
-    /// scrolling-page case is covered by the simulator probe instead (a
-    /// third file load in one test process never finishes).
+    /// These self-contained documents test layout and script injection. Loading
+    /// them from memory avoids WebKit's per-file read grants and temporary files.
     @MainActor
     private func immersiveProbe(
         markup: String,
         inset: Double = 34,
         reportScript: String = WebBrowserParamsTests.probeReportScript
-    ) throws -> [String: Any] {
+    ) async throws -> [String: Any] {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
             source: "window.__drelSafeAreaBottom = \(inset);",
@@ -178,18 +171,11 @@ final class WebBrowserParamsTests: XCTestCase {
             forMainFrameOnly: true
         ))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 393, height: 700), configuration: configuration)
-        let loaded = expectation(description: "probe loaded")
-        let navigationProbe = DrelRuntimeNavigationProbe { loaded.fulfill() }
-        webView.navigationDelegate = navigationProbe
-
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let document = directory.appendingPathComponent("index.html")
-        try markup.write(to: document, atomically: true, encoding: .utf8)
-
-        webView.loadFileURL(document, allowingReadAccessTo: directory)
-        wait(for: [loaded], timeout: 10)
+        // The first WebContent process can finish loading without delivering
+        // didFinish in time. Wait for this document, never the initial about:blank.
+        let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-fixture>")
+        webView.loadHTMLString(document, baseURL: nil)
+        try await waitForLayoutDocument(in: webView)
 
         let evaluated = expectation(description: "probe evaluated")
         var report: [String: Any]?
@@ -199,11 +185,37 @@ final class WebBrowserParamsTests: XCTestCase {
             evaluationError = error
             evaluated.fulfill()
         }
-        wait(for: [evaluated], timeout: 10)
+        await fulfillment(of: [evaluated], timeout: 10)
 
         XCTAssertNil(evaluationError)
-        withExtendedLifetime(navigationProbe) {}
-        return report ?? [:]
+        return try XCTUnwrap(report)
+    }
+
+    private enum LayoutError: Error {
+        case documentLoadTimedOut
+    }
+
+    @MainActor
+    private func waitForLayoutDocument(in webView: WKWebView) async throws {
+        let ready = "document.readyState === 'complete' && document.documentElement.hasAttribute('data-layout-fixture')"
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        var loaded = false
+        var pending = false
+        var lastError: Error?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            // Keep only one JavaScript request in flight during a cold start.
+            if !pending {
+                pending = true
+                webView.evaluateJavaScript(ready) { value, error in
+                    lastError = error
+                    loaded = (value as? Bool) == true
+                    pending = false
+                }
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if loaded { return }
+        }
+        throw lastError ?? LayoutError.documentLoadTimedOut
     }
 
     private static var probeReportScript: String {
@@ -256,8 +268,8 @@ final class WebBrowserParamsTests: XCTestCase {
     /// that does not scroll: the footer is tagged (not its full-height wrapper,
     /// not its own child), and the child content ends above the indicator.
     @MainActor
-    func testImmersiveScriptLiftsAFlowFooterOnANonScrollingPage() throws {
-        let report = try immersiveProbe(markup: flexFooterDocument)
+    func testImmersiveScriptLiftsAFlowFooterOnANonScrollingPage() async throws {
+        let report = try await immersiveProbe(markup: flexFooterDocument)
         XCTAssertEqual(report["viewportHeight"] as? Int, 700)
         XCTAssertEqual(report["inset"] as? String, "34px")
 
@@ -275,8 +287,8 @@ final class WebBrowserParamsTests: XCTestCase {
 
     /// A bar pinned with `bottom: 0` keeps the 1.4.3 behaviour.
     @MainActor
-    func testImmersiveScriptLiftsAPinnedBar() throws {
-        let report = try immersiveProbe(markup: pinnedBarDocument)
+    func testImmersiveScriptLiftsAPinnedBar() async throws {
+        let report = try await immersiveProbe(markup: pinnedBarDocument)
         let bars = report["bars"] as? [[String: Any]] ?? []
         XCTAssertEqual(bars.count, 1)
         XCTAssertEqual(bars.first?["tagged"] as? Bool, true)
@@ -288,8 +300,8 @@ final class WebBrowserParamsTests: XCTestCase {
     /// under the status bar is not a footer, and absolutely positioned message
     /// controls elsewhere on the page are not bottom bars.
     @MainActor
-    func testImmersiveScriptLeavesASelfPaddedShellAlone() throws {
-        let report = try immersiveProbe(markup: selfPaddedShellDocument, reportScript: Self.selfPaddedReportScript)
+    func testImmersiveScriptLeavesASelfPaddedShellAlone() async throws {
+        let report = try await immersiveProbe(markup: selfPaddedShellDocument, reportScript: Self.selfPaddedReportScript)
         let elements = report["elements"] as? [[String: Any]] ?? []
         XCTAssertEqual(
             elements.map { $0["id"] as? String },
@@ -340,6 +352,7 @@ final class WebBrowserParamsTests: XCTestCase {
 
     @MainActor
     func testLocalPackageReadsOfflineRuntimePresentationViewportAndUserAgent() throws {
+        warmUpFileLoading()
         let configuration = WKWebViewConfiguration()
         DrelWebRuntimeContract.install(on: configuration)
         configuration.userContentController.addUserScript(WKUserScript(
