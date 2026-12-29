@@ -18,3 +18,23 @@ func assertFailure(_ result: Any) -> [String: Any] {
     XCTAssertEqual(dict["success"] as? Bool, false)
     return dict
 }
+
+final class RecordingSpeechPlayback: SpeechPlayback {
+    enum Event: Equatable {
+        case play(String, String, Float)
+        case stop
+    }
+
+    private(set) var events: [Event] = []
+    private(set) var isSpeaking = false
+
+    func play(text: String, language: String, rate: Float) {
+        events.append(.play(text, language, rate))
+        isSpeaking = true
+    }
+
+    func stop() {
+        events.append(.stop)
+        isSpeaking = false
+    }
+}
