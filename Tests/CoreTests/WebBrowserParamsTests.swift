@@ -183,6 +183,7 @@ final class WebBrowserParamsTests: XCTestCase {
         let document = markup.replacingOccurrences(of: "<html>", with: "<html data-layout-probe='fixture'>")
         webView.loadHTMLString(document, baseURL: nil)
         guard try await LayoutSignal.firstReady([signal], matching: { $0.fixtureReady }, until: deadline) != nil else {
+            print("WebKit started but the fixture missed the shared layout deadline")
             throw LayoutError.documentLoadTimedOut
         }
 
@@ -205,8 +206,8 @@ final class WebBrowserParamsTests: XCTestCase {
         case documentLoadTimedOut
     }
 
-    /// Start a second empty page if WebContent is slow. Keep the first one
-    /// eligible until either is ready or the shared document deadline expires.
+    /// Keep late starts eligible while trying fresh WebKit sessions. Only the
+    /// first responsive view will load the fixture, under the original deadline.
     @MainActor
     private func startLayoutView(until deadline: TimeInterval) async throws -> (WKWebView, LayoutSignal) {
         let script = WKUserScript(source: """
@@ -225,11 +226,16 @@ final class WebBrowserParamsTests: XCTestCase {
             }
         }
 
-        let fallbackTime = ProcessInfo.processInfo.systemUptime + 5
-        for limit in [min(fallbackTime, deadline), deadline] {
+        let start = ProcessInfo.processInfo.systemUptime
+        for limit in [min(start + 5, deadline), min(start + 15, deadline), deadline] {
             try Task.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime < deadline else { break }
             let configuration = WKWebViewConfiguration()
+            if !pending.isEmpty {
+                // A second view sharing the default store can stall along with the first.
+                configuration.websiteDataStore = .nonPersistent()
+                print("Layout probe starting isolated WebKit session \(pending.count + 1)")
+            }
             let signal = LayoutSignal()
             let controller = configuration.userContentController
             controller.add(signal, name: "layoutReady")
@@ -241,6 +247,7 @@ final class WebBrowserParamsTests: XCTestCase {
                 return pending.remove(at: ready)
             }
         }
+        print("No WebKit startup signal before the shared layout deadline (\(pending.count) views)")
         throw LayoutError.webContentUnavailable
     }
 

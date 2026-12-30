@@ -22,7 +22,7 @@ extension WebBrowserParamsTests {
         }
 
         /// Inspect the state first so a synchronous load cannot lose its notification.
-        /// Both WebKit views can wake the same waiter. The timer only bounds the wait.
+        /// Any pending WebKit view can wake the same waiter. The timer only bounds the wait.
         static func firstReady(
             _ signals: [LayoutSignal],
             matching isReady: (LayoutSignal) -> Bool,
