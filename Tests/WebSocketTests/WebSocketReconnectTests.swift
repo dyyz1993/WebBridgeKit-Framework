@@ -52,3 +52,41 @@ final class WebSocketReconnectTests: XCTestCase {
         XCTAssertEqual(state, .disconnected)
     }
 }
+
+extension WebSocketReconnectTests {
+    func testFailedHandshakesStopAtRetryLimitAndAllowFreshConnect() async throws {
+        let url = try XCTUnwrap(URL(string: "ws://127.0.0.1:1"))
+        let policy = ReconnectPolicy(maxRetries: 1, baseInterval: 0.05, maxInterval: 0.05)
+        let starts = expectation(description: "one initial connection and one retry")
+        starts.expectedFulfillmentCount = 2
+        starts.assertForOverFulfill = true
+        let stopped = expectation(description: "retry limit reached")
+        let engine = WebSocketEngine(
+            configuration: WebSocketConfiguration(url: url, reconnectPolicy: policy),
+            onMessage: { _ in },
+            onStateChange: { state in
+                if state == .connecting { starts.fulfill() }
+                if state == .disconnected { stopped.fulfill() }
+            }
+        )
+        // Consume the previous cycle's only retry. Explicit connect gets a fresh budget.
+        await engine.reconnectAfterFailure { _ in throw CancellationError() }
+        await engine.connect()
+        await fulfillment(of: [starts, stopped], timeout: 5, enforceOrder: true)
+        let state = await engine.currentState
+        XCTAssertEqual(state, .disconnected)
+        if state != .disconnected { await engine.disconnect() }
+    }
+
+    func testZeroRetriesSkipsBackoff() async throws {
+        let url = try XCTUnwrap(URL(string: "ws://127.0.0.1:1"))
+        let engine = WebSocketEngine(
+            configuration: WebSocketConfiguration(url: url, reconnectPolicy: ReconnectPolicy(maxRetries: 0)),
+            onMessage: { _ in },
+            onStateChange: { state in XCTAssertEqual(state, .disconnected) }
+        )
+        await engine.reconnectAfterFailure { _ in XCTFail("Retries are disabled") }
+        let state = await engine.currentState
+        XCTAssertEqual(state, .disconnected)
+    }
+}
