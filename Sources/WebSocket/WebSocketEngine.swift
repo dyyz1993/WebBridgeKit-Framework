@@ -36,6 +36,9 @@ public actor WebSocketEngine {
 
     public func connect() async {
         guard state == .disconnected || state == .reconnecting else { return }
+        // An explicit connection supersedes any receive loop still in backoff.
+        receiveTask?.cancel()
+        receiveTask = nil
         isManualDisconnect = false
         state = .connecting
 
@@ -45,11 +48,13 @@ public actor WebSocketEngine {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
         session = URLSession(configuration: .default)
-        task = session?.webSocketTask(with: urlRequest)
-        task?.resume()
+        let connection = session?.webSocketTask(with: urlRequest)
+        task = connection
+        connection?.resume()
         state = .connected
         reconnectAttempt = 0
         await flushPendingMessages()
+        guard state == .connected, task === connection else { return }
         startHeartbeat()
         receiveTask = Task { [weak self] in await self?.receiveLoop() }
     }
@@ -123,15 +128,17 @@ public actor WebSocketEngine {
                     break
                 }
             } catch {
-                if !isManualDisconnect && !Task.isCancelled {
-                    handleReconnect()
-                    return
+                guard !Task.isCancelled else { return }
+                // Keep the delay in receiveTask so disconnect() can cancel it.
+                await reconnectAfterFailure { delay in
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 }
+                return
             }
         }
     }
 
-    private func handleReconnect() {
+    func reconnectAfterFailure(wait: @Sendable (TimeInterval) async throws -> Void) async {
         guard !isManualDisconnect,
               reconnectAttempt < configuration.reconnectPolicy.maxRetries else {
             state = .disconnected
@@ -140,10 +147,15 @@ public actor WebSocketEngine {
         state = .reconnecting
         let delay = configuration.reconnectPolicy.interval(for: reconnectAttempt)
         reconnectAttempt += 1
-        Task {
-            try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-            await self.connect()
+        do {
+            try await wait(delay)
+        } catch {
+            return
         }
+        // The actor can process disconnect() while the delay is suspended.
+        guard !Task.isCancelled, !isManualDisconnect, state == .reconnecting else { return }
+        receiveTask = nil
+        await connect()
     }
 }
 
