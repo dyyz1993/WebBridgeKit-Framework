@@ -19,6 +19,7 @@ public enum HTMLAppCapability: String, CaseIterable, Codable, Sendable {
     case fileExport
     case fileImport
     case homeScreen
+    case localPeer
     case location
     case microphone
     case motion
@@ -39,6 +40,7 @@ public enum HTMLAppCapability: String, CaseIterable, Codable, Sendable {
         case .fileExport: return "导出文件"
         case .fileImport: return "读取文件"
         case .homeScreen: return "添加到主页"
+        case .localPeer: return "本地附近设备"
         case .location: return "位置"
         case .microphone: return "麦克风"
         case .motion: return "运动传感器"
@@ -72,6 +74,8 @@ public enum HTMLAppControlledAction: String, CaseIterable, Codable, Sendable {
     case sensors
     /// Foreground audio-level monitoring; raw microphone audio is never exposed.
     case audioLevel
+    /// Foreground local peer sessions for nearby Drel installs.
+    case localPeer
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)

@@ -36,6 +36,7 @@ extension WebJavaScriptBridge {
         "systemExtra",
         "tts",
         "bluetooth",
+        "localPeer",
         "file",
         "getPermissionStatus",
         "openSettings",

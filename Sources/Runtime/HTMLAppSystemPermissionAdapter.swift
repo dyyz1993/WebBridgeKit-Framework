@@ -76,6 +76,8 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
              .clipboard, .fileExport, .fileImport, .homeScreen, .share:
             // No iOS system authorization gate ahead of the branded panel.
             return .granted
+        case .localPeer:
+            return .granted
         }
     }
 
@@ -102,6 +104,8 @@ public final class HTMLAppSystemPermissionAdapter: HTMLAppNativeAuthorizationPro
             completion(.granted)
         case .biometrics, .contacts, .deviceControl, .displayStatus, .motion,
              .clipboard, .fileExport, .fileImport, .homeScreen, .share:
+            completion(.granted)
+        case .localPeer:
             completion(.granted)
         }
     }

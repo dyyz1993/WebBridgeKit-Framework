@@ -662,7 +662,7 @@ private final class HTMLAppPermissionPromptViewController: UIViewController {
         case .notification: return .bell
         case .photoLibrary: return .image
         case .share: return .share
-        case .bluetooth, .deviceControl, .displayStatus, .motion: return .network
+        case .bluetooth, .deviceControl, .displayStatus, .motion, .localPeer: return .network
         @unknown default: return .shield
         }
     }

@@ -102,6 +102,7 @@ window.BarkBridge.call('getPermissionStatus');
 | notification | `showNotification` `systemExtra(setBadge)` | 通知 |
 | bluetooth | `bluetooth` | 蓝牙 |
 | motion | `sensors` | 运动传感器 |
+| localPeer | `localPeer` | 本地附近设备 |
 
 | fileImport | `file` | 读取文件 |
 | fileExport | `media(saveFile/uploadFile)` | 导出文件 |

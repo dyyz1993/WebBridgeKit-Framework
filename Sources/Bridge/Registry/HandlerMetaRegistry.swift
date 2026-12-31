@@ -157,6 +157,23 @@ public class HandlerMetaRegistry {
         ))
 
         registry.register(HandlerMeta(
+            action: "localPeer",
+            category: .sensor,
+            displayName: "本地附近设备",
+            description: "与附近运行 Drel 的设备建立加密本地会话",
+            requiredPermissions: ["localPeer"],
+            parameters: [
+                ParamDef(name: "action", type: .string, required: true,
+                         description: "操作类型", options: ["start", "send", "getPeers", "close"]),
+                ParamDef(name: "role", type: .string, required: false,
+                         description: "角色", options: ["host", "guest"]),
+                ParamDef(name: "room", type: .string, required: false, description: "房间标识"),
+                ParamDef(name: "message", type: .object, required: false, description: "发送给对端的消息")
+            ],
+            requiresHardware: true
+        ))
+
+        registry.register(HandlerMeta(
             action: "sensors",
             category: .sensor,
             displayName: "传感器",

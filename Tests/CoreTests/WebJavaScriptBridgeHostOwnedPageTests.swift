@@ -317,7 +317,7 @@ final class WebJavaScriptBridgeHostOwnedPageTests: XCTestCase {
         let expected = Set(HTMLAppControlledAction.allCases.map(\.rawValue))
             .union(HTMLAppBridgeCapabilityPolicy.mediaActions)
         XCTAssertEqual(Set((actions ?? [:]).keys), expected)
-        XCTAssertEqual(expected.count, 16)
+        XCTAssertEqual(expected.count, 17)
         for (action, info) in actions ?? [:] {
             XCTAssertEqual(info["supported"] as? Bool, true, action)
             XCTAssertEqual(info["requiresUserGesture"] as? Bool, true, action)

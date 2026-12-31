@@ -547,8 +547,7 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         // consent panel.
         if let controlledAction = HTMLAppBridgeCapabilityPolicy.controlledAction(for: action) {
             let capability = HTMLAppBridgeCapabilityPolicy.capability(for: controlledAction)
-            let hasTrustedGesture = userGestureValidationOverride?() ??
-                (UIApplication.shared.applicationState == .active && userGestureRecognizer?.consumeRecentUserGesture() == true)
+            let hasTrustedGesture = HTMLAppBridgeCapabilityPolicy.isLocalPeerContinuation(action: action, body: body) || userGestureValidationOverride?() ?? (UIApplication.shared.applicationState == .active && userGestureRecognizer?.consumeRecentUserGesture() == true)
             guard hasTrustedGesture else {
                 completion(.denied(Self.authorizationError(
                     capability: capability,
@@ -988,7 +987,7 @@ public class WebJavaScriptBridge: NSObject, WKScriptMessageHandler {
         handlerFactories["tts"] = { WebSpeechSynthesisHandler() }
 
         // 蓝牙控制
-        handlerFactories["bluetooth"] = { WebBluetoothHandler() }
+        handlerFactories["bluetooth"] = { WebBluetoothHandler() }; handlerFactories["localPeer"] = { WebLocalPeerHandler() }
 
         // 文件选择
         handlerFactories["file"] = { WebFileHandler() }

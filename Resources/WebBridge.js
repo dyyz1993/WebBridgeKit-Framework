@@ -297,6 +297,11 @@
             return BarkBridge.callNative('haptic', params);
         },
 
+        /** Call the managed nearby peer session bridge. */
+        localPeer: function(params) {
+            return BarkBridge.callNative('localPeer', params);
+        },
+
         /**
          * 网络请求
          * @param {object} params - { url: string, method?: string, headers?: object, body?: string }
