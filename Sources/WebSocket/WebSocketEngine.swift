@@ -5,6 +5,24 @@
 
 import Foundation
 
+private final class WebSocketOpenObserver: NSObject, URLSessionWebSocketDelegate {
+    private let didOpen: @Sendable (URLSessionWebSocketTask) -> Void
+
+    init(didOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void) {
+        self.didOpen = didOpen
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol negotiatedProtocol: String?) {
+        didOpen(webSocketTask)
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        // The receive loop handles closure and schedules retries.
+    }
+}
+
 public actor WebSocketEngine {
     public nonisolated let onMessage: @Sendable (WebSocketMessage) -> Void
     public nonisolated let onStateChange: @Sendable (WebSocketState) -> Void
@@ -36,7 +54,15 @@ public actor WebSocketEngine {
 
     public func connect() async {
         guard state == .disconnected || state == .reconnecting else { return }
+        // An explicit connection supersedes any receive loop still in backoff.
+        receiveTask?.cancel()
+        receiveTask = nil
         isManualDisconnect = false
+        reconnectAttempt = 0
+        await startConnection()
+    }
+
+    private func startConnection() async {
         state = .connecting
 
         let request = URLRequest(url: configuration.url)
@@ -44,28 +70,42 @@ public actor WebSocketEngine {
         for (key, value) in configuration.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
-        session = URLSession(configuration: .default)
-        task = session?.webSocketTask(with: urlRequest)
-        task?.resume()
+        let observer = WebSocketOpenObserver { [weak self] connection in
+            Task { await self?.connectionOpened(connection) }
+        }
+        session = URLSession(configuration: .default, delegate: observer, delegateQueue: nil)
+        let connection = session?.webSocketTask(with: urlRequest)
+        task = connection
+        connection?.resume()
         state = .connected
-        reconnectAttempt = 0
         await flushPendingMessages()
+        guard state == .connected, task === connection else { return }
         startHeartbeat()
         receiveTask = Task { [weak self] in await self?.receiveLoop() }
+    }
+
+    private func connectionOpened(_ connection: URLSessionWebSocketTask) {
+        // resume() only schedules the handshake. A stale callback must not reset a newer retry.
+        guard connection === task else { return }
+        reconnectAttempt = 0
     }
 
     public func disconnect(code: URLSessionWebSocketTask.CloseCode = .normalClosure) async {
         isManualDisconnect = true
         state = .disconnecting
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
         receiveTask?.cancel()
         receiveTask = nil
         task?.cancel(with: code, reason: nil)
+        invalidateConnection()
+        state = .disconnected
+    }
+
+    private func invalidateConnection() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
         task = nil
         session?.invalidateAndCancel()
         session = nil
-        state = .disconnected
     }
 
     public func send(_ message: WebSocketMessage) async throws {
@@ -123,15 +163,18 @@ public actor WebSocketEngine {
                     break
                 }
             } catch {
-                if !isManualDisconnect && !Task.isCancelled {
-                    handleReconnect()
-                    return
+                guard !Task.isCancelled else { return }
+                invalidateConnection()
+                // Keep the delay in receiveTask so disconnect() can cancel it.
+                await reconnectAfterFailure { delay in
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 }
+                return
             }
         }
     }
 
-    private func handleReconnect() {
+    func reconnectAfterFailure(wait: @Sendable (TimeInterval) async throws -> Void) async {
         guard !isManualDisconnect,
               reconnectAttempt < configuration.reconnectPolicy.maxRetries else {
             state = .disconnected
@@ -140,10 +183,15 @@ public actor WebSocketEngine {
         state = .reconnecting
         let delay = configuration.reconnectPolicy.interval(for: reconnectAttempt)
         reconnectAttempt += 1
-        Task {
-            try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-            await self.connect()
+        do {
+            try await wait(delay)
+        } catch {
+            return
         }
+        // The actor can process disconnect() while the delay is suspended.
+        guard !Task.isCancelled, !isManualDisconnect, state == .reconnecting else { return }
+        receiveTask = nil
+        await startConnection()
     }
 }
 

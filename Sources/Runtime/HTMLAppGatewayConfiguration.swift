@@ -116,17 +116,18 @@ public struct HTMLAppGatewayConfiguration: Codable, Equatable, Sendable, Identif
                 _ = try requiredValue(field, in: values)
             }
         }
+        func nonempty(_ key: String) -> String? {
+            guard let value = values[key], !value.isEmpty else { return nil }
+            return value
+        }
         let configuration = HTMLAppGatewayConfiguration(
-            id: values["id"]?.isEmpty == false ? values["id"]! : UUID().uuidString.lowercased(),
+            id: nonempty("id") ?? UUID().uuidString.lowercased(),
             name: name,
             baseURL: baseURL,
-            healthPath: values[canonical ? "healthEndpoint" : "healthPath"]?.isEmpty == false
-                ? values[canonical ? "healthEndpoint" : "healthPath"]! : "/health",
-            manifestPath: values[canonical ? "manifestEndpoint" : "manifestPath"]?.isEmpty == false
-                ? values[canonical ? "manifestEndpoint" : "manifestPath"]! : "/manifest",
-            publicKeyID: values[canonical ? "publicKeyId" : "keyId"]?.isEmpty == false
-                ? values[canonical ? "publicKeyId" : "keyId"] : nil,
-            publicKey: values["publicKey"]?.isEmpty == false ? values["publicKey"] : nil
+            healthPath: nonempty(canonical ? "healthEndpoint" : "healthPath") ?? "/health",
+            manifestPath: nonempty(canonical ? "manifestEndpoint" : "manifestPath") ?? "/manifest",
+            publicKeyID: nonempty(canonical ? "publicKeyId" : "keyId"),
+            publicKey: nonempty("publicKey")
         )
         return try validateImported(configuration, allowsDevelopmentHTTP: allowsDevelopmentHTTP)
     }

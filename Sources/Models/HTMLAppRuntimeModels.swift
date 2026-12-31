@@ -867,7 +867,7 @@ public enum HTMLAppOrigin {
 
         let port = url.port
         let isDefaultPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
-        let portPart = port == nil || isDefaultPort ? "" : ":\(port!)"
+        let portPart = isDefaultPort ? "" : (port.map { ":\($0)" } ?? "")
         return "\(scheme)://\(host)\(portPart)"
     }
 }

@@ -188,7 +188,7 @@ public final class WBKActionTile: UIView {
             badgeView.snp.updateConstraints { make in
                 make.width.height.greaterThanOrEqualTo(16)
             }
-            let textWidth = (badge as NSString).size(withAttributes: [.font: badgeView.font!]).width + 10
+            let textWidth = (badge as NSString).size(withAttributes: [.font: badgeView.font ?? ThemeTokens.Typography.badge]).width + 10
             badgeView.snp.remakeConstraints { make in
                 make.top.equalToSuperview().offset(6)
                 make.trailing.equalToSuperview().offset(-6)

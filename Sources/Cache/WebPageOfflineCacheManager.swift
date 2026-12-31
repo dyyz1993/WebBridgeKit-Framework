@@ -21,7 +21,7 @@ public class WebPageOfflineCacheManager {
     private let downloader = ResourceDownloader()
 
     private let cacheBaseDirectory: URL = {
-        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return cacheBase.appendingPathComponent("WebPageCache")
     }()
 
