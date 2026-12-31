@@ -149,7 +149,7 @@ private final class HandshakeServer: @unchecked Sendable {
         case .acceptAfter(let delay):
             Thread.sleep(forTimeInterval: delay)
             guard let key = Self.headerValue("Sec-WebSocket-Key", in: request) else { finish(fd); return }
-            let digest = Insecure.SHA1.digest(data: Data((key + Self.websocketGUID).utf8))
+            let digest = Insecure.SHA1.hash(data: Data((key + Self.websocketGUID).utf8))
             let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Accept: \(Data(digest).base64EncodedString())\r\n\r\n"
             guard Self.write(response, to: fd) else { finish(fd); return }
@@ -273,7 +273,7 @@ final class WebSocketHandshakeTests: XCTestCase {
     private func startServer(_ mode: HandshakeServer.Mode) throws -> HandshakeServer {
         let server = HandshakeServer(mode: mode)
         try server.start()
-        addTearDownBlock { server.stop() }
+        addTeardownBlock { server.stop() }
         return server
     }
 
