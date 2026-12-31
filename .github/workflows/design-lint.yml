@@ -6,6 +6,7 @@ on:
       - 'Sources/**/*.swift'
       - 'SuperApp/Sources/**/*.swift'
       - 'tools/design-lint.sh'
+      - 'tools/test-design-lint.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -18,10 +19,16 @@ jobs:
   design-lint:
     name: Design System Lint
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Ensure ripgrep is installed
+        run: command -v rg || brew install ripgrep
+
+      - name: Exercise the design lint rules and failure handling
+        run: bash tools/test-design-lint.sh
 
       - name: Run Design Lint
         run: bash tools/design-lint.sh --ci --verbose

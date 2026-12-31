@@ -103,7 +103,8 @@ extension MessageShowcaseViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch Section(rawValue: section)! {
+        guard let section = Section(rawValue: section) else { return 0 }
+        switch section {
         case .stats: return 5 + channels.count
         case .messages: return max(messages.count, 1)
         case .actions: return 3
@@ -111,7 +112,8 @@ extension MessageShowcaseViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch Section(rawValue: section)! {
+        guard let section = Section(rawValue: section) else { return nil }
+        switch section {
         case .stats: return "Statistics (Unread: \(unreadCount))"
         case .messages: return "Messages (\(messages.count))"
         case .actions: return "Actions"
@@ -119,7 +121,8 @@ extension MessageShowcaseViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        switch Section(rawValue: indexPath.section)! {
+        guard let section = Section(rawValue: indexPath.section) else { return UITableViewCell() }
+        switch section {
         case .stats:
             let cell = tableView.dequeueReusableCell(withIdentifier: "MessageStatCell", for: indexPath) as! MessageStatCell
             let baseStats: [(String, String)] = [

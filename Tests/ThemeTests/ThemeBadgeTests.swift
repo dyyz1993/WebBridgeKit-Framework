@@ -17,7 +17,7 @@ final class ThemeBadgeTests: XCTestCase {
     func testInitialization() {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         XCTAssertNotNil(badge)
-        XCTAssertEqual(badge.layer.cornerRadius, ThemeCornerRadius.default.sm)
+        XCTAssertEqual(badge.layer.cornerRadius, ThemeTokens.CornerRadius.sm)
         XCTAssertTrue(badge.clipsToBounds)
     }
 
@@ -33,7 +33,7 @@ final class ThemeBadgeTests: XCTestCase {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         badge.configure(text: "Success", style: .success)
 
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(ThemeTokens.Opacity.badge))
         XCTAssertNotNil(badge.backgroundColor)
     }
 
@@ -41,7 +41,7 @@ final class ThemeBadgeTests: XCTestCase {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         badge.configure(text: "Warning", style: .warning)
 
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.warning.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.warning.withAlphaComponent(ThemeTokens.Opacity.badge))
         XCTAssertNotNil(badge.backgroundColor)
     }
 
@@ -49,7 +49,7 @@ final class ThemeBadgeTests: XCTestCase {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         badge.configure(text: "Error", style: .error)
 
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.error.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.error.withAlphaComponent(ThemeTokens.Opacity.badge))
         XCTAssertNotNil(badge.backgroundColor)
     }
 
@@ -57,7 +57,7 @@ final class ThemeBadgeTests: XCTestCase {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         badge.configure(text: "Info", style: .info)
 
-        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(0.12))
+        assertColorsEqual(badge.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(ThemeTokens.Opacity.badge))
         XCTAssertNotNil(badge.backgroundColor)
     }
 
@@ -85,7 +85,7 @@ final class ThemeBadgeTests: XCTestCase {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
         badge.configure(text: "Custom", color: customColor)
 
-        let expectedBackgroundColor = customColor.withAlphaComponent(0.12)
+        let expectedBackgroundColor = customColor.withAlphaComponent(ThemeTokens.Opacity.badge)
         XCTAssertEqual(badge.backgroundColor, expectedBackgroundColor)
     }
 
@@ -97,7 +97,7 @@ final class ThemeBadgeTests: XCTestCase {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         badge.backgroundColor?.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
 
-        XCTAssertEqual(alpha, 0.12, accuracy: 0.01, "Alpha should be 0.12 for background")
+        XCTAssertEqual(alpha, ThemeTokens.Opacity.badge, accuracy: 0.01)
     }
 
     // MARK: - Style Colors
@@ -117,22 +117,22 @@ final class ThemeBadgeTests: XCTestCase {
     }
 
     func testThemeBadgeStyleSuccessColors() {
-        assertColorsEqual(ThemeBadgeStyle.success.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(0.12))
+        assertColorsEqual(ThemeBadgeStyle.success.backgroundColor, ThemeTokens.Color.success.withAlphaComponent(ThemeTokens.Opacity.badge))
         assertColorsEqual(ThemeBadgeStyle.success.textColor, ThemeTokens.Color.success)
     }
 
     func testThemeBadgeStyleWarningColors() {
-        assertColorsEqual(ThemeBadgeStyle.warning.backgroundColor, ThemeTokens.Color.warning.withAlphaComponent(0.12))
+        assertColorsEqual(ThemeBadgeStyle.warning.backgroundColor, ThemeTokens.Color.warning.withAlphaComponent(ThemeTokens.Opacity.badge))
         assertColorsEqual(ThemeBadgeStyle.warning.textColor, ThemeTokens.Color.warning)
     }
 
     func testThemeBadgeStyleErrorColors() {
-        assertColorsEqual(ThemeBadgeStyle.error.backgroundColor, ThemeTokens.Color.error.withAlphaComponent(0.12))
+        assertColorsEqual(ThemeBadgeStyle.error.backgroundColor, ThemeTokens.Color.error.withAlphaComponent(ThemeTokens.Opacity.badge))
         assertColorsEqual(ThemeBadgeStyle.error.textColor, ThemeTokens.Color.error)
     }
 
     func testThemeBadgeStyleInfoColors() {
-        assertColorsEqual(ThemeBadgeStyle.info.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(0.12))
+        assertColorsEqual(ThemeBadgeStyle.info.backgroundColor, ThemeTokens.Color.info.withAlphaComponent(ThemeTokens.Opacity.badge))
         assertColorsEqual(ThemeBadgeStyle.info.textColor, ThemeTokens.Color.info)
     }
 
@@ -242,7 +242,7 @@ final class ThemeBadgeTests: XCTestCase {
 
     func testBadgeUsesThemeCornerRadius() {
         let badge = ThemeBadge(frame: CGRect(x: 0, y: 0, width: 60, height: 24))
-        XCTAssertEqual(badge.layer.cornerRadius, ThemeCornerRadius.default.sm)
+        XCTAssertEqual(badge.layer.cornerRadius, ThemeTokens.CornerRadius.sm)
     }
 
     func testBadgeColorsMatchThemeColors() {

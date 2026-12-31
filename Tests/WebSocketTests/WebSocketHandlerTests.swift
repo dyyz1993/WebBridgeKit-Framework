@@ -103,27 +103,38 @@ final class WebSocketHandlerTests: XCTestCase {
     }
 
     func testHandleConnect_invalidUrlScheme_returnsSuccess() async {
-        let handler = WebSocketHandler()
-        let expectation = expectation(description: "completion called")
-        handler.handle(body: ["action": "connect", "url": "not-a-url"]) { result in
-            if let dict = result as? [String: Any] {
-                XCTAssertEqual(dict["success"] as? Bool, true)
-            }
-            expectation.fulfill()
-        }
-        await fulfillment(of: [expectation], timeout: 1.0)
+        await assertConnectAcknowledgedAndClosed(url: "not-a-url")
     }
 
     func testHandleConnect_spacesOnlyUrl_returnsSuccess() async {
+        await assertConnectAcknowledgedAndClosed(url: "   ")
+    }
+
+    private func assertConnectAcknowledgedAndClosed(
+        url: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         let handler = WebSocketHandler()
-        let expectation = expectation(description: "completion called")
-        handler.handle(body: ["action": "connect", "url": "   "]) { result in
-            if let dict = result as? [String: Any] {
-                XCTAssertEqual(dict["success"] as? Bool, true)
+        let acknowledged = expectation(description: "connect acknowledged")
+        let closed = expectation(description: "client disconnected")
+        handler.handle(body: ["action": "connect", "url": url]) { result in
+            let response = result as? [String: Any]
+            XCTAssertEqual(response?["success"] as? Bool, true, file: file, line: line)
+            let data = response?["data"] as? [String: Any]
+            XCTAssertEqual(data?["status"] as? String, "connecting", file: file, line: line)
+            acknowledged.fulfill()
+
+            handler.handle(body: ["action": "disconnect"]) { result in
+                let response = result as? [String: Any]
+                XCTAssertEqual(response?["success"] as? Bool, true, file: file, line: line)
+                let data = response?["data"] as? [String: Any]
+                XCTAssertEqual(data?["status"] as? String, "disconnected", file: file, line: line)
+                closed.fulfill()
             }
-            expectation.fulfill()
         }
-        await fulfillment(of: [expectation], timeout: 1.0)
+        // The first real URLSession can take more than a second to start on a cold simulator.
+        await fulfillment(of: [acknowledged, closed], timeout: 5, enforceOrder: true)
     }
 
     // MARK: - disconnect

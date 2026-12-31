@@ -96,7 +96,7 @@ public class CacheURLSchemeHandler: NSObject, WKURLSchemeHandler {
     /// 发送 HTTP 响应
     private func deliverResponse(data: Data, mimeType: String, url: URL, urlSchemeTask: WKURLSchemeTask) {
         // 构造HTTP响应
-        let response = HTTPURLResponse(
+        guard let response = HTTPURLResponse(
             url: url,
             statusCode: 200,
             httpVersion: "HTTP/1.1",
@@ -106,7 +106,10 @@ public class CacheURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 "Access-Control-Allow-Origin": "*",
                 "X-Cache-Status": "HIT"
             ]
-        )!
+        ) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return
+        }
 
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
@@ -146,7 +149,7 @@ public class CacheURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// 获取本地缓存文件路径
     private func getLocalCachePath(uuid: String, resourcePath: String) -> URL {
-        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let cacheDir = cacheBase.appendingPathComponent("WebPageCache").appendingPathComponent(uuid)
 
         // 根路径返回index.html

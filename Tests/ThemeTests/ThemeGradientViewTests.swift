@@ -17,7 +17,7 @@ final class ThemeGradientViewTests: XCTestCase {
     func testInitialization() {
         let view = ThemeGradientView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         XCTAssertNotNil(view)
-        XCTAssertEqual(view.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(view.layer.cornerRadius, ThemeTokens.CornerRadius.lg)
         XCTAssertTrue(view.clipsToBounds)
     }
 
@@ -71,8 +71,8 @@ final class ThemeGradientViewTests: XCTestCase {
 
         XCTAssertEqual(gradientLayer.colors?.count, 2)
         let trait = UITraitCollection(userInterfaceStyle: .light)
-        let resolvedStart = ThemeTokens.Color.gradientStart.resolvedColor(with: trait).cgColor
-        let resolvedEnd = ThemeTokens.Color.gradientEnd.resolvedColor(with: trait).cgColor
+        let resolvedStart = ThemeTokens.Gradients.brand.start.resolvedColor(with: trait).cgColor
+        let resolvedEnd = ThemeTokens.Gradients.brand.end.resolvedColor(with: trait).cgColor
         let resolvedActual0 = UIColor(cgColor: gradientLayer.colors?[0] as! CGColor).resolvedColor(with: trait).cgColor
         let resolvedActual1 = UIColor(cgColor: gradientLayer.colors?[1] as! CGColor).resolvedColor(with: trait).cgColor
         XCTAssertEqual(resolvedActual0, resolvedStart)
@@ -125,12 +125,12 @@ final class ThemeGradientViewTests: XCTestCase {
 
     func testCornerRadius() {
         let view = ThemeGradientView(frame: .zero)
-        XCTAssertEqual(view.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(view.layer.cornerRadius, ThemeTokens.CornerRadius.lg)
     }
 
     func testCornerRadiusMatchesTheme() {
         let view = ThemeGradientView(frame: .zero)
-        XCTAssertEqual(view.layer.cornerRadius, ThemeCornerRadius.default.lg)
+        XCTAssertEqual(view.layer.cornerRadius, ThemeTokens.CornerRadius.lg)
     }
 
     func testClipsToBounds() {
@@ -203,7 +203,7 @@ final class ThemeGradientViewTests: XCTestCase {
             return
         }
         let actual = UIColor(cgColor: actualCGColor as! CGColor)
-        let expected = ThemeTokens.Color.gradientStart
+        let expected = ThemeTokens.Gradients.brand.start
         var r1: CGFloat = 0; var g1: CGFloat = 0; var b1: CGFloat = 0; var a1: CGFloat = 0
         var r2: CGFloat = 0; var g2: CGFloat = 0; var b2: CGFloat = 0; var a2: CGFloat = 0
         actual.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
@@ -227,7 +227,7 @@ final class ThemeGradientViewTests: XCTestCase {
             return
         }
         let actual = UIColor(cgColor: actualCGColor as! CGColor)
-        let expected = ThemeTokens.Color.gradientEnd
+        let expected = ThemeTokens.Gradients.brand.end
         var r1: CGFloat = 0; var g1: CGFloat = 0; var b1: CGFloat = 0; var a1: CGFloat = 0
         var r2: CGFloat = 0; var g2: CGFloat = 0; var b2: CGFloat = 0; var a2: CGFloat = 0
         actual.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
@@ -396,7 +396,7 @@ final class ThemeGradientViewTests: XCTestCase {
 
             XCTAssertNotNil(gradientLayer.colors)
             XCTAssertEqual(gradientLayer.colors?.count, 2)
-            XCTAssertEqual(view.layer.cornerRadius, ThemeCornerRadius.default.lg)
+            XCTAssertEqual(view.layer.cornerRadius, ThemeTokens.CornerRadius.lg)
         }
     }
 }

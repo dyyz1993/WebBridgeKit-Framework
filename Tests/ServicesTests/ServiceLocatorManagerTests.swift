@@ -18,6 +18,29 @@ final class ServiceLocatorManagerTests: XCTestCase {
         super.tearDown()
     }
 
+    func testResetRestoresProductionServicesAndAllManagerDefaults() {
+        locator.setupMockServices()
+        locator.register(
+            pinnedURLManager: MockPinnedURLManager(),
+            urlFavoriteManager: MockURLManaging(),
+            manifestStore: MockManifestCacheManaging(),
+            cacheManager: MockWebCacheManaging(),
+            messageEngine: MockMessageEngineProtocol()
+        )
+        XCTAssertTrue(ServiceLocator.manifest is MockManifestCacheManaging)
+
+        locator.reset()
+
+        XCTAssertEqual(locator.currentMode, .production)
+        XCTAssertTrue(ServiceLocator.history === RealmHistoryService.shared)
+        XCTAssertTrue(ServiceLocator.favorite === RealmFavoriteService.shared)
+        XCTAssertTrue(ServiceLocator.pinnedURLs === PinnedURLManager.shared)
+        XCTAssertTrue(ServiceLocator.urlFavorites === URLFavoriteManager.shared)
+        XCTAssertTrue(ServiceLocator.manifest === ManifestStore.shared)
+        XCTAssertTrue(ServiceLocator.cache === WebCacheManager.shared)
+        XCTAssertTrue(ServiceLocator.messages === MessageEngine.shared)
+    }
+
     // MARK: - PinnedURLManager
 
     func testPinnedURLManagerFallsBackToShared() {

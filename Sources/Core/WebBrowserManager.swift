@@ -683,8 +683,8 @@ public class WebBrowserManager: WebBrowserManaging {
         // Get the first available window with rootViewController
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows where window.rootViewController != nil {
-                return findTopViewController(from: window.rootViewController!)
+            for window in windowScene.windows {
+                if let root = window.rootViewController { return findTopViewController(from: root) }
             }
         }
         return nil

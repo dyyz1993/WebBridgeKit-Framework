@@ -8,6 +8,8 @@ on:
       - 'Tests/**/*.swift'
       - 'SuperAppUITests/**/*.swift'
       - 'tools/architecture-lint.sh'
+      - 'tools/force-unwrap.yml'
+      - 'tools/test-force-unwrap.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -20,10 +22,15 @@ jobs:
   architecture-lint:
     name: Architecture Lint
     if: github.repository == 'dyyz1993/WebBridgeKit-Framework' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the force-unwrap rule
+        run: |
+          command -v swiftlint || brew install swiftlint
+          bash tools/test-force-unwrap.sh
 
       - name: Run Architecture Lint
         run: bash tools/architecture-lint.sh --ci
