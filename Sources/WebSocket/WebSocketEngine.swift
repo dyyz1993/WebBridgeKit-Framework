@@ -77,17 +77,19 @@ public actor WebSocketEngine {
         let connection = session?.webSocketTask(with: urlRequest)
         task = connection
         connection?.resume()
-        state = .connected
-        await flushPendingMessages()
-        guard state == .connected, task === connection else { return }
-        startHeartbeat()
+        // resume() only schedules the handshake. .connected, the queue flush and the
+        // heartbeat wait for connectionOpened; the receive loop reports a failed one.
         receiveTask = Task { [weak self] in await self?.receiveLoop() }
     }
 
-    private func connectionOpened(_ connection: URLSessionWebSocketTask) {
-        // resume() only schedules the handshake. A stale callback must not reset a newer retry.
-        guard connection === task else { return }
+    private func connectionOpened(_ connection: URLSessionWebSocketTask) async {
+        // A stale callback must not promote a newer retry or a cancelled connection.
+        guard connection === task, state == .connecting else { return }
         reconnectAttempt = 0
+        guard await flushPendingMessages() else { return }
+        guard state == .connecting, connection === task else { return }
+        state = .connected
+        startHeartbeat()
     }
 
     public func disconnect(code: URLSessionWebSocketTask.CloseCode = .normalClosure) async {
@@ -124,13 +126,23 @@ public actor WebSocketEngine {
         try await task.send(.data(data))
     }
 
-    private func flushPendingMessages() async {
-        let messages = pendingMessages
-        pendingMessages.removeAll()
-        for msg in messages {
-            guard let task = task, let data = msg.encode() else { continue }
-            try? await task.send(.data(data))
+    /// Sends the queue in order and reports whether it emptied. A message that
+    /// cannot be sent goes back to the head, so a later connection resends it.
+    private func flushPendingMessages() async -> Bool {
+        while !pendingMessages.isEmpty {
+            guard let task, state == .connecting else { return false }
+            guard let data = pendingMessages[0].encode() else {
+                pendingMessages.removeFirst()
+                continue
+            }
+            do {
+                try await task.send(.data(data))
+            } catch {
+                return false
+            }
+            pendingMessages.removeFirst()
         }
+        return true
     }
 
     private func startHeartbeat() {
