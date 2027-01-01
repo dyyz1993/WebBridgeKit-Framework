@@ -312,7 +312,7 @@ final class WebSocketHandshakeTests: XCTestCase {
     private func framesArrived(_ server: HandshakeServer, count: Int) -> XCTestExpectation {
         let arrived = expectation(description: "\(count) frames arrived")
         server.onFrame = { received in
-            if received >= count { arrived.fulfill() }
+            if received == count { arrived.fulfill() }
         }
         return arrived
     }
@@ -343,7 +343,8 @@ final class WebSocketHandshakeTests: XCTestCase {
         change.isInverted = true
         let engine = makeEngine(port: server.port) { state in
             log.append(state)
-            if state != .connecting { change.fulfill() }
+            // Observe only the first change. Explicit disconnect emits two states.
+            if log.states.count == 2 { change.fulfill() }
         }
 
         await engine.connect()
