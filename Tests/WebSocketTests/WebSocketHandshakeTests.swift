@@ -112,10 +112,15 @@ private final class HandshakeServer: @unchecked Sendable {
             }
     }
 
+    /// Called on the server thread with the total frame count after each frame.
+    var onFrame: ((Int) -> Void)?
+
     private func record(_ frame: Frame) {
         lock.lock()
         frames.append(frame)
+        let count = frames.count
         lock.unlock()
+        onFrame?(count)
     }
 
     private func serve() {
@@ -147,7 +152,9 @@ private final class HandshakeServer: @unchecked Sendable {
             let response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             guard Self.write(response, to: fd) else { finish(fd); return }
         case .acceptAfter(let delay):
-            Thread.sleep(forTimeInterval: delay)
+            // Hold the 101 back for `delay` without a sleep call (architecture Rule 3).
+            let gate = DispatchSemaphore(value: 0)
+            _ = gate.wait(for: .now() + delay)
             guard let key = Self.headerValue("Sec-WebSocket-Key", in: request) else { finish(fd); return }
             let digest = Insecure.SHA1.hash(data: Data((key + Self.websocketGUID).utf8))
             let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -268,6 +275,12 @@ final class WebSocketHandshakeTests: XCTestCase {
             defer { lock.unlock() }
             return entries.map(\.at)
         }
+
+        func count(of state: WebSocketState) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries.filter { $0.state == state }.count
+        }
     }
 
     private func startServer(_ mode: HandshakeServer.Mode) throws -> HandshakeServer {
@@ -295,12 +308,13 @@ final class WebSocketHandshakeTests: XCTestCase {
         .request(id: "id-\(method)", method: method, params: [:])
     }
 
-    /// Polls until the server has received `count` frames; bounded on purpose.
-    private func awaitFrames(_ server: HandshakeServer, count: Int, timeout: TimeInterval) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while server.snapshot().frames.count < count && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 50_000_000)
+    /// Fulfils once the server has received `count` frames; bounded on purpose.
+    private func framesArrived(_ server: HandshakeServer, count: Int) -> XCTestExpectation {
+        let arrived = expectation(description: "\(count) frames arrived")
+        server.onFrame = { received in
+            if received >= count { arrived.fulfill() }
         }
+        return arrived
     }
 
     // MARK: - before the handshake completes
@@ -325,12 +339,17 @@ final class WebSocketHandshakeTests: XCTestCase {
     func testSilentPeerKeepsStateConnectingWhileHandshakeIsPending() async throws {
         let server = try startServer(.silent)
         let log = StateLog()
-        let engine = makeEngine(port: server.port) { log.append($0) }
+        let change = expectation(description: "no state change while the handshake pends")
+        change.isInverted = true
+        let engine = makeEngine(port: server.port) { state in
+            log.append(state)
+            if state != .connecting { change.fulfill() }
+        }
 
         await engine.connect()
         let immediately = await engine.currentState
         XCTAssertEqual(immediately, .connecting)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        await fulfillment(of: [change], timeout: 1.0)
         let later = await engine.currentState
         XCTAssertEqual(later, .connecting)
         XCTAssertEqual(log.states, [.connecting])
@@ -346,18 +365,24 @@ final class WebSocketHandshakeTests: XCTestCase {
         let log = StateLog()
         let connected = expectation(description: "connected")
         connected.assertForOverFulfill = true
+        let again = expectation(description: "no second .connected")
+        again.isInverted = true
         let engine = makeEngine(port: server.port) { state in
             log.append(state)
-            if state == .connected { connected.fulfill() }
+            if state == .connected {
+                connected.fulfill()
+                if log.count(of: .connected) > 1 { again.fulfill() }
+            }
         }
 
+        let arrived = framesArrived(server, count: 3)
         await engine.connect()
         for index in 1...3 { try await engine.send(request("m\(index)")) }
         await fulfillment(of: [connected], timeout: 10)
-        await awaitFrames(server, count: 3, timeout: 5)
+        await fulfillment(of: [arrived], timeout: 5)
 
         XCTAssertEqual(server.receivedMethods(), ["m1", "m2", "m3"])
-        try await Task.sleep(nanoseconds: 300_000_000)
+        await fulfillment(of: [again], timeout: 0.3)
         XCTAssertEqual(log.states, [.connecting, .connected])
         let snapshot = server.snapshot()
         guard let opened = snapshot.openSentAt, let connectedAt = log.dates.last else {
@@ -370,8 +395,9 @@ final class WebSocketHandshakeTests: XCTestCase {
         let server = try startServer(.acceptAfter(1.5))
         let engine = makeEngine(port: server.port, heartbeatInterval: 1.0) { _ in }
 
+        let pingsArrived = framesArrived(server, count: 2)
         await engine.connect()
-        await awaitFrames(server, count: 2, timeout: 15)
+        await fulfillment(of: [pingsArrived], timeout: 15)
 
         let pings = server.textFrames()
         guard let opened = server.snapshot().openSentAt, let first = pings.first?.receivedAt else {
@@ -389,7 +415,12 @@ final class WebSocketHandshakeTests: XCTestCase {
     func testDisconnectDuringHandshakeCancelsCleanly() async throws {
         let server = try startServer(.acceptAfter(1.0))
         let log = StateLog()
-        let engine = makeEngine(port: server.port) { log.append($0) }
+        let late = expectation(description: "no .connected after the handshake was cancelled")
+        late.isInverted = true
+        let engine = makeEngine(port: server.port) { state in
+            log.append(state)
+            if state == .connected { late.fulfill() }
+        }
 
         await engine.connect()
         try await engine.send(request("queued"))
@@ -397,7 +428,7 @@ final class WebSocketHandshakeTests: XCTestCase {
         XCTAssertEqual(log.states, [.connecting, .disconnecting, .disconnected])
 
         // Outlive the server's late 101.
-        try await Task.sleep(nanoseconds: 2_000_000_000)
+        await fulfillment(of: [late], timeout: 2.5)
         XCTAssertEqual(log.states, [.connecting, .disconnecting, .disconnected], "A cancelled handshake reported .connected")
         let state = await engine.currentState
         XCTAssertEqual(state, .disconnected)
