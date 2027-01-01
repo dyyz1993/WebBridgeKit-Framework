@@ -154,7 +154,7 @@ private final class HandshakeServer: @unchecked Sendable {
         case .acceptAfter(let delay):
             // Hold the 101 back for `delay` without a sleep call (architecture Rule 3).
             let gate = DispatchSemaphore(value: 0)
-            _ = gate.wait(for: .now() + delay)
+            _ = gate.wait(for: DispatchTime.now() + delay)
             guard let key = Self.headerValue("Sec-WebSocket-Key", in: request) else { finish(fd); return }
             let digest = Insecure.SHA1.hash(data: Data((key + Self.websocketGUID).utf8))
             let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
