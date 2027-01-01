@@ -290,10 +290,9 @@ extension WebBrowserViewController: WKNavigationDelegate {
         }
     }
 
-    // MARK: - Debug Mode
-
     /// 注入调试脚本（当 debugMode 启用时）
     private func injectDebugScript(for url: URL) {
+        #if DEBUG
         StructuredLogger.shared.debug("injectDebugScript called, debugMode=\(debugMode)", category: .navigation)
         guard debugMode else { return }
 
@@ -364,6 +363,7 @@ extension WebBrowserViewController: WKNavigationDelegate {
 
         webView.configuration.userContentController.addUserScript(userScript)
         StructuredLogger.shared.debug("Debug script injected for: \(url.absoluteString)", category: .navigation)
+        #endif
     }
 
     /// 加载错误提示页面
