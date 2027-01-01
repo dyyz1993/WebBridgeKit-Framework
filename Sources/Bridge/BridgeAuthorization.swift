@@ -73,7 +73,10 @@ final class BridgeAuthorization {
         // consent panel.
         if let controlledAction = HTMLAppBridgeCapabilityPolicy.controlledAction(for: action) {
             let capability = HTMLAppBridgeCapabilityPolicy.capability(for: controlledAction)
-            let hasTrustedGesture = context.consumeUserGesture()
+            // A localPeer session is continued by the page after its `start`
+            // was accepted on a gesture; the follow-up sub-actions keep going.
+            let hasTrustedGesture = HTMLAppBridgeCapabilityPolicy.isLocalPeerContinuation(action: action, body: body)
+                || context.consumeUserGesture()
             guard hasTrustedGesture else {
                 completion(.denied(Self.authorizationError(
                     capability: capability,

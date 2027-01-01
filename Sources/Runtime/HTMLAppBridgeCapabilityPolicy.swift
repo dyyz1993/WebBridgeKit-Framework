@@ -44,6 +44,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case "addToHomeScreen": return .addToHomeScreen
         case "sensors": return .sensors
         case "audioLevel": return .audioLevel
+        case "localPeer": return .localPeer
         default: return nil
         }
     }
@@ -61,6 +62,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case "file": return .fileImport
         case "getLocation": return .location
         case "audioLevel", "speech": return .microphone
+        case "localPeer": return .localPeer
         // mirroring：只读投屏状态查询，不涉及用户隐私，免授权
         case "mirroring": return nil
         case "photo": return .photoLibrary
@@ -100,6 +102,12 @@ public enum HTMLAppBridgeCapabilityPolicy {
         }
     }
 
+    public static func isLocalPeerContinuation(action: String, body: [String: Any]) -> Bool {
+        guard action == "localPeer" else { return false }
+        let subaction = parameters(in: body)["action"] as? String
+        return subaction != "start"
+    }
+
     public static func capability(for action: HTMLAppControlledAction) -> HTMLAppCapability {
         switch action {
         case .haptic, .vibrate: return .displayStatus
@@ -110,6 +118,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case .addToHomeScreen: return .homeScreen
         case .sensors: return .motion
         case .audioLevel: return .microphone
+        case .localPeer: return .localPeer
         }
     }
 
@@ -120,6 +129,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
         case .location: return .getLocation
         case .motion: return .sensors
         case .microphone: return .audioLevel
+        case .localPeer: return .localPeer
         default: return nil
         }
     }
@@ -128,7 +138,7 @@ public enum HTMLAppBridgeCapabilityPolicy {
     /// declaration cannot become blanket access to user data.
     public static func isGrantBasedAction(_ action: HTMLAppControlledAction) -> Bool {
         switch action {
-        case .clipboard, .getLocation, .sensors, .audioLevel: return true
+        case .clipboard, .getLocation, .sensors, .audioLevel, .localPeer: return true
         case .haptic, .vibrate, .share, .fullscreen, .addToHomeScreen: return false
         }
     }

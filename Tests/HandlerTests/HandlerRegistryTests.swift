@@ -11,6 +11,7 @@ final class HandlerRegistryTests: XCTestCase {
     static let expectedHandlers: [String] = [
         "camera",
         "bluetooth",
+        "localPeer",
         "getLocation",
         "scan",
         "haptic",
@@ -51,6 +52,7 @@ final class HandlerRegistryTests: XCTestCase {
     static let expectedCategories: [String: HandlerCategory] = [
         "camera": .hardware,
         "bluetooth": .hardware,
+        "localPeer": .sensor,
         "getLocation": .hardware,
         "scan": .hardware,
         "haptic": .feedback,
@@ -108,6 +110,7 @@ final class HandlerRegistryTests: XCTestCase {
         "systemExtra": WebSystemExtraHandler.self,
         "tts": WebSpeechSynthesisHandler.self,
         "bluetooth": WebBluetoothHandler.self,
+        "localPeer": WebLocalPeerHandler.self,
         "file": WebFileHandler.self,
         "photo": WebPhotoHandler.self,
         "getPermissionStatus": WebPermissionStatusHandler.self,

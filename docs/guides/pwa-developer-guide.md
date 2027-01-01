@@ -106,6 +106,35 @@ The current Bluetooth module exposes status, `startScan`, `stopScan`, state
 events and discovered-device events. Connecting, pairing, reading and writing
 are not yet part of the stable contract and must not be advertised as available.
 
+### Local nearby-peer games
+
+Declare the `localPeer` V2 action in the signed manifest, then use one Bridge
+action for session lifecycle and messages. Drel uses Apple Multipeer
+Connectivity with required encryption; room matching and peer discovery happen
+only after the user grants the local-peer capability.
+
+```js
+await window.WebBridgeKit.localPeer({
+  action: "start",
+  role: "host",       // host or guest
+  room: "X7Q4A9",    // use a short-lived random code
+  displayName: "Player 1"
+});
+
+await window.WebBridgeKit.localPeer({
+  action: "send",
+  message: { type: "input", paddleY: 123 },
+  deliveryMode: "unreliable" // or reliable
+});
+
+await window.WebBridgeKit.localPeer({ action: "close" });
+```
+
+Events include `onLocalPeerFound`, `onLocalPeerConnected`,
+`onLocalPeerDisconnected`, `onLocalPeerMessage`, and `onLocalPeerError`.
+Messages are JSON objects no larger than 64 KiB. Revoking the capability stops
+advertising/browsing and disconnects the active session immediately.
+
 The capability must also appear in the signed app manifest. Undeclared
 capabilities, unverified pages, mismatched origins, and user cancellation return
 `PWA_CAPABILITY_DENIED` without executing the native handler. The host offers
@@ -119,9 +148,9 @@ authorization sheet also consumes the pending request, so a late UI callback
 cannot execute the native handler or resolve the same Bridge call twice.
 
 Current protected mappings include camera/scan/torch, microphone/speech/audio
-level, location, Bluetooth, contacts, clipboard, photo library, file
-import/export, share, local notification, biometrics, motion sensors, display
-status, and host device controls. The host's PWA application screen lists both
+level, location, Bluetooth, local nearby peers, contacts, clipboard, photo
+library, file import/export, share, local notification, biometrics, motion
+sensors, display status, and host device controls. The host's PWA application screen lists both
 the manifest declarations and active grants, and lets the user revoke one grant
 or all grants for the app. iOS-level authorization remains controlled in
 Settings.

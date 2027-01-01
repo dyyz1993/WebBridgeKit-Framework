@@ -18,7 +18,7 @@ public final class HTMLAppSystemAuthorizationProvider: HTMLAppNativeAuthorizatio
 
     public func authorizationStatus(for capability: HTMLAppCapability) -> HTMLAppCapabilityResult.Status {
         switch capability {
-        case .biometrics, .deviceControl, .displayStatus, .motion:
+        case .biometrics, .deviceControl, .displayStatus, .motion, .localPeer:
             // These handlers provide their own availability or system prompt.
             return .granted
         case .camera, .scan:

@@ -71,6 +71,9 @@ enum BridgeHandlerFactories {
         // 蓝牙控制
         handlerFactories["bluetooth"] = { WebBluetoothHandler() }
 
+        // 本地附近设备会话（Multipeer Connectivity）
+        handlerFactories["localPeer"] = { WebLocalPeerHandler() }
+
         // 文件选择
         handlerFactories["file"] = { WebFileHandler() }
 

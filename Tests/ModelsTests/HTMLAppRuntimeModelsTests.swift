@@ -158,6 +158,50 @@ final class HTMLAppRuntimeModelsTests: XCTestCase {
         )
     }
 
+    func testLocalPeerIsAGrantBasedControlledAction() throws {
+        XCTAssertEqual(
+            HTMLAppBridgeCapabilityPolicy.controlledAction(for: "localPeer"),
+            .localPeer
+        )
+        XCTAssertEqual(
+            HTMLAppBridgeCapabilityPolicy.capability(for: "localPeer", body: [:]),
+            .localPeer
+        )
+        XCTAssertEqual(
+            HTMLAppBridgeCapabilityPolicy.capability(for: .localPeer),
+            .localPeer
+        )
+        XCTAssertEqual(
+            HTMLAppBridgeCapabilityPolicy.controlledAction(for: .localPeer),
+            .localPeer
+        )
+        XCTAssertTrue(HTMLAppBridgeCapabilityPolicy.isGrantBasedAction(.localPeer))
+
+        let declaration = try JSONDecoder().decode(
+            HTMLAppActionDeclaration.self,
+            from: Data(
+                #"{"action":"localPeer","origins":["https://game.example.com"],"purposeId":"nearby-match","purpose":"连接附近对手进行本地对战","scope":"always"}"#.utf8
+            )
+        )
+        XCTAssertEqual(declaration.action, .localPeer)
+
+        let temporary = HTMLAppActionDeclaration(
+            action: .localPeer,
+            origins: ["https://game.example.com"],
+            purposeId: "nearby-match",
+            purpose: "连接附近对手进行本地对战",
+            scope: .appSession
+        )
+        XCTAssertEqual(
+            makeManifest(capabilities: [], capabilitiesV2: [temporary]).validate(),
+            .invalid([.invalidActionDeclarations])
+        )
+        XCTAssertEqual(
+            declaration.scope,
+            .always
+        )
+    }
+
     func testFullscreenDeclarationDecodesAndMatchesExactOrigin() throws {
         let declaration = HTMLAppActionDeclaration(
             action: .fullscreen,

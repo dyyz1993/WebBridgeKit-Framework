@@ -885,6 +885,7 @@ public final class HTMLAppCapabilityGateway {
         case .location: action = .getLocation
         case .motion: action = .sensors
         case .microphone: action = .audioLevel
+        case .localPeer: action = .localPeer
         default: action = nil
         }
         return action.flatMap { manifest.declaration(for: $0, origin: origin) }
